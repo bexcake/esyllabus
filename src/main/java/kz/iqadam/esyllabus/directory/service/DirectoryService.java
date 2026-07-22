@@ -83,11 +83,14 @@ public class DirectoryService {
 
     public List<SchoolResponse> getSchools() {
         var staffBySchoolId = staffProfileRepository.findAll().stream()
+                .filter(StaffProfileEntity::isActive)
                 .collect(Collectors.groupingBy(StaffProfileEntity::getSchoolId));
         var staffByUsername = staffProfileRepository.findAll().stream()
+                .filter(StaffProfileEntity::isActive)
                 .collect(Collectors.toMap(StaffProfileEntity::getUsername, Function.identity(), (left, right) -> left));
 
         return schoolRepository.findAll().stream()
+                .filter(SchoolEntity::isActive)
                 .sorted(Comparator.comparing(SchoolEntity::getName))
                 .map(school -> new SchoolResponse(
                         school.getId(),
@@ -119,6 +122,7 @@ public class DirectoryService {
                 .forEach(programs::add);
 
         courseRepository.findAll().stream()
+                .filter(CourseEntity::isActive)
                 .filter(course -> normalizedSchoolId == null || normalizedSchoolId.equalsIgnoreCase(course.getSchoolId()))
                 .filter(course -> normalizedDegreeLevel == null || normalizedDegreeLevel.equalsIgnoreCase(course.getDegreeLevel()))
                 .collect(Collectors.groupingBy(
@@ -145,6 +149,7 @@ public class DirectoryService {
 
     public List<DirectoryOptionResponse> getAcademicYears() {
         var values = courseRepository.findAll().stream()
+                .filter(CourseEntity::isActive)
                 .map(CourseEntity::getAcademicYear)
                 .map(this::normalized)
                 .filter(Objects::nonNull)
@@ -161,6 +166,7 @@ public class DirectoryService {
     public List<DirectoryOptionResponse> getTrimesters() {
         return orderedOptions(
                 courseRepository.findAll().stream()
+                        .filter(CourseEntity::isActive)
                         .map(CourseEntity::getTrimester)
                         .toList(),
                 TRIMESTER_ORDER
@@ -170,6 +176,7 @@ public class DirectoryService {
     public List<DirectoryOptionResponse> getLanguages() {
         return orderedOptions(
                 courseRepository.findAll().stream()
+                        .filter(CourseEntity::isActive)
                         .map(CourseEntity::getLanguageOfInstruction)
                         .toList(),
                 LANGUAGE_ORDER
@@ -193,6 +200,7 @@ public class DirectoryService {
         var normalizedRole = normalized(role);
 
         return staffProfileRepository.findAll().stream()
+                .filter(StaffProfileEntity::isActive)
                 .filter(item -> normalized(schoolId) == null || item.getSchoolId().equalsIgnoreCase(schoolId.trim()))
                 .filter(item -> normalizedRole == null
                         || item.getRole().apiValue().equalsIgnoreCase(normalizedRole)
@@ -204,6 +212,7 @@ public class DirectoryService {
 
     public StaffProfileResponse getStaffByUsername(String username) {
         var staff = staffProfileRepository.findByUsername(username)
+                .filter(StaffProfileEntity::isActive)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Staff profile not found"));
         return toStaffProfileResponse(staff, getSchoolNames());
     }
@@ -215,6 +224,7 @@ public class DirectoryService {
         var normalizedSearch = normalized(search);
 
         return staffProfileRepository.findAll().stream()
+                .filter(StaffProfileEntity::isActive)
                 .filter(item -> normalizedSchoolId == null || item.getSchoolId().equalsIgnoreCase(normalizedSchoolId))
                 .filter(item -> normalizedRole == null
                         || item.getRole().apiValue().equalsIgnoreCase(normalizedRole)
@@ -241,8 +251,8 @@ public class DirectoryService {
         final String effectiveExcludedUsername = excludedUsername;
         var schoolNames = getSchoolNames();
         return staffProfileRepository.findAll().stream()
-                .filter(item -> item.getRole() != StaffRole.LIBRARIAN)
-                .filter(item -> item.getRole() != StaffRole.SCHOOL_DIRECTOR)
+                .filter(StaffProfileEntity::isActive)
+                .filter(item -> item.getRole().isTeachingStaff())
                 .filter(item -> effectiveExcludedUsername == null || !item.getUsername().equalsIgnoreCase(effectiveExcludedUsername))
                 .sorted(staffPriorityComparator(effectiveSchoolId))
                 .map(item -> toStaffPickerOption(item, schoolNames.getOrDefault(item.getSchoolId(), item.getSchoolId())))
@@ -261,6 +271,7 @@ public class DirectoryService {
         var normalizedSchoolId = normalized(schoolId);
 
         return staffProfileRepository.findAll().stream()
+                .filter(StaffProfileEntity::isActive)
                 .filter(item -> item.getRole() == StaffRole.SCHOOL_DIRECTOR)
                 .sorted(staffPriorityComparator(normalizedSchoolId))
                 .map(item -> toStaffPickerOption(item, schoolNames.getOrDefault(item.getSchoolId(), item.getSchoolId())))
@@ -272,6 +283,7 @@ public class DirectoryService {
         var normalizedSchoolId = normalized(schoolId);
 
         return staffProfileRepository.findAll().stream()
+                .filter(StaffProfileEntity::isActive)
                 .filter(item -> normalizedSchoolId == null || item.getSchoolId().equalsIgnoreCase(normalizedSchoolId))
                 .filter(item -> item.getRole().isTeachingStaff())
                 .sorted(Comparator.comparing(StaffProfileEntity::getFullName))
@@ -282,11 +294,13 @@ public class DirectoryService {
     public StaffProfileEntity getRequiredStaffProfile(String username) {
         return staffProfileRepository.findByUsername(username)
                 .or(() -> staffProfileRepository.findByEmailIgnoreCase(username))
+                .filter(StaffProfileEntity::isActive)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Current user is not mapped to staff directory"));
     }
 
     public SchoolEntity getRequiredSchool(String schoolId) {
         return schoolRepository.findById(schoolId)
+                .filter(SchoolEntity::isActive)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "School not found"));
     }
 
@@ -376,6 +390,7 @@ public class DirectoryService {
 
     private Map<String, String> getSchoolNames() {
         return schoolRepository.findAll().stream()
+                .filter(SchoolEntity::isActive)
                 .collect(Collectors.toMap(SchoolEntity::getId, SchoolEntity::getName, (left, right) -> left));
     }
 

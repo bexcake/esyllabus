@@ -357,6 +357,7 @@ public class SyllabusService {
                 ));
 
         return courseRepository.findAll().stream()
+                .filter(CourseEntity::isActive)
                 .map(course -> {
                     var latest = latestByCourseId.get(course.getId());
                     return toCourseCatalogItem(course, latest == null ? SyllabusStatus.DRAFT : latest.getStatus(), latest == null ? null : latest.getId());

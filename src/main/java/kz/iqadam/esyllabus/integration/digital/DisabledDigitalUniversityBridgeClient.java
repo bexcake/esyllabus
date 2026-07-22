@@ -89,12 +89,12 @@ final class DisabledDigitalUniversityBridgeClient implements DigitalUniversityBr
     }
 
     @Override
-    public JsonNode getTeacherDisciplines(Integer schoolId, Integer teacherId, Integer academicYear, Integer term, int page, int size) {
+    public JsonNode getTeacherDisciplines(Integer schoolId, Integer teacherId, Integer academicYear, Integer term) {
         return EMPTY_ARRAY;
     }
 
     @Override
-    public JsonNode getTeacherDisciplines(Integer schoolId, Integer teacherId, Integer academicYear, Integer term, int page, int size, String bearerToken) {
+    public JsonNode getTeacherDisciplines(Integer schoolId, Integer teacherId, Integer academicYear, Integer term, String bearerToken) {
         return EMPTY_ARRAY;
     }
 }

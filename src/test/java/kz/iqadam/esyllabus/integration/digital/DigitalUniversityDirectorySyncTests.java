@@ -1,0 +1,400 @@
+package kz.iqadam.esyllabus.integration.digital;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import java.time.Instant;
+import java.util.List;
+import kz.iqadam.esyllabus.directory.model.StaffRole;
+import kz.iqadam.esyllabus.directory.persistence.SchoolRepository;
+import kz.iqadam.esyllabus.directory.persistence.StaffProfileRepository;
+import kz.iqadam.esyllabus.directory.service.DirectoryService;
+import kz.iqadam.esyllabus.integration.digital.persistence.DigitalUniversityCacheEntryRepository;
+import kz.iqadam.esyllabus.integration.digital.persistence.DigitalUniversityProgramRepository;
+import kz.iqadam.esyllabus.syllabus.persistence.CourseRepository;
+import kz.iqadam.esyllabus.web.DigitalUniversityCachedEmployeeController;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:du-directory-sync;MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
+        "digital-university.enabled=true",
+        "digital-university.cache.enabled=true",
+        "digital-university.cache.page-size=2",
+        "digital-university.cache.max-pages=10"
+})
+class DigitalUniversityDirectorySyncTests {
+
+    @Autowired
+    private DigitalUniversityDirectoryCacheService cacheService;
+
+    @Autowired
+    private MutableDigitalUniversityBridgeClient bridgeClient;
+
+    @Autowired
+    private StaffProfileRepository staffProfileRepository;
+
+    @Autowired
+    private SchoolRepository schoolRepository;
+
+    @Autowired
+    private DigitalUniversityProgramRepository programRepository;
+
+    @Autowired
+    private CourseRepository courseRepository;
+
+    @Autowired
+    private DigitalUniversityCacheEntryRepository cacheEntryRepository;
+
+    @Autowired
+    private DirectoryService directoryService;
+
+    @Autowired
+    private DigitalUniversityCachedEmployeeController cachedEmployeeController;
+
+    @BeforeEach
+    void cleanDatabase() {
+        cacheEntryRepository.deleteAll();
+        courseRepository.deleteAll();
+        programRepository.deleteAll();
+        staffProfileRepository.deleteAll();
+        schoolRepository.deleteAll();
+        bridgeClient.reset();
+    }
+
+    @Test
+    void synchronizesCompleteSnapshotAndSoftDeletesMissingRecords() {
+        bridgeClient.schools = List.of(
+                bridgeClient.school(7, 1001, "director@astanait.edu.kz"),
+                bridgeClient.school(8, 2001, "second.director@astanait.edu.kz")
+        );
+        bridgeClient.programs = List.of(
+                bridgeClient.program(70, 7, "CS"),
+                bridgeClient.program(80, 8, "SE")
+        );
+        bridgeClient.employees = List.of(
+                bridgeClient.employee(1001, 5001, "director@astanait.edu.kz", 7, "Manager"),
+                bridgeClient.employee(1002, 5002, "dispatcher@astanait.edu.kz", 7, "Dispatcher Specialist"),
+                bridgeClient.employee(1003, 5003, "lecturer@astanait.edu.kz", 7, "Senior Lecturer"),
+                bridgeClient.employee(1004, 5004, "manager@astanait.edu.kz", 7, "Manager"),
+                bridgeClient.dismissedEmployee(1006, 5006, "former@astanait.edu.kz", 7, "Senior Lecturer")
+        );
+        bridgeClient.disciplines = List.of(
+                bridgeClient.discipline(501, 7, 1002, "Algorithms"),
+                bridgeClient.discipline(502, 7, 1003, "Databases")
+        );
+
+        cacheService.refreshReferenceData("du-token", Instant.parse("2026-07-22T03:00:00Z"));
+
+        assertThat(staffProfileRepository.findByDuEmployeeId(1001L).orElseThrow().getRole())
+                .isEqualTo(StaffRole.SCHOOL_DIRECTOR);
+        assertThat(staffProfileRepository.findByDuEmployeeId(1002L).orElseThrow().getRole())
+                .isEqualTo(StaffRole.TEACHER);
+        assertThat(staffProfileRepository.findByDuEmployeeId(1003L).orElseThrow().getRole())
+                .isEqualTo(StaffRole.TEACHER);
+        assertThat(staffProfileRepository.findByDuEmployeeId(1004L).orElseThrow().getRole())
+                .isEqualTo(StaffRole.EMPLOYEE);
+        assertThat(staffProfileRepository.findByDuEmployeeId(1006L).orElseThrow().isActive()).isFalse();
+        assertThat(courseRepository.findById("du-subject-501")).isPresent();
+
+        bridgeClient.schools = List.of(bridgeClient.school(7, 1001, "director@astanait.edu.kz"));
+        bridgeClient.programs = List.of(
+                bridgeClient.program(70, 7, "CS"),
+                bridgeClient.program(90, 7, "AI")
+        );
+        bridgeClient.employees = List.of(
+                bridgeClient.employee(1001, 5001, "director@astanait.edu.kz", 7, "Manager"),
+                bridgeClient.employee(1002, 5002, "dispatcher@astanait.edu.kz", 7, "Dispatcher Specialist"),
+                bridgeClient.employee(1004, 5004, "manager@astanait.edu.kz", 7, "Manager"),
+                bridgeClient.employee(1005, 5005, "instructor@astanait.edu.kz", 7, "Instructor"),
+                bridgeClient.dismissedEmployee(1006, 5006, "former@astanait.edu.kz", 7, "Senior Lecturer")
+        );
+        bridgeClient.disciplines = List.of(
+                bridgeClient.discipline(501, 7, 1002, "Algorithms"),
+                bridgeClient.discipline(503, 7, 1005, "Machine Learning")
+        );
+
+        cacheService.refreshReferenceData("du-token", Instant.parse("2026-07-23T03:00:00Z"));
+
+        assertThat(schoolRepository.findById("8").orElseThrow().isActive()).isFalse();
+        assertThat(schoolRepository.findById("8").orElseThrow().getDuDeletedAt()).isNotNull();
+        assertThat(programRepository.findByExternalProgramId(80L).orElseThrow().isActive()).isFalse();
+        assertThat(programRepository.findByExternalProgramId(80L).orElseThrow().getDeletedAt()).isNotNull();
+        assertThat(staffProfileRepository.findByDuEmployeeId(1003L).orElseThrow().isActive()).isFalse();
+        assertThat(courseRepository.findById("du-subject-502").orElseThrow().isActive()).isFalse();
+
+        assertThat(programRepository.findByExternalProgramId(90L).orElseThrow().isActive()).isTrue();
+        assertThat(staffProfileRepository.findByDuEmployeeId(1005L).orElseThrow().getRole())
+                .isEqualTo(StaffRole.TEACHER);
+        assertThat(courseRepository.findById("du-subject-503").orElseThrow().isActive()).isTrue();
+        assertThat(directoryService.getSchools()).noneMatch(item -> item.id().equals("8"));
+        assertThat(directoryService.getPrograms(null, null, null))
+                .noneMatch(item -> item.id().equals("du-program-80"));
+        assertThat(directoryService.getStaff(null, null))
+                .noneMatch(item -> item.id().equals("du-employee-1003"));
+        assertThat(cachedEmployeeController.getCachedEmployees(null, null, 0, 50).get("totalElements"))
+                .isEqualTo(4);
+    }
+
+    @Test
+    void rejectsIncompleteEmployeeSnapshotWithoutChangingStoredDirectory() {
+        bridgeClient.schools = List.of(bridgeClient.school(7, 1001, "director@astanait.edu.kz"));
+        bridgeClient.programs = List.of(bridgeClient.program(70, 7, "CS"));
+        bridgeClient.employees = List.of(
+                bridgeClient.employee(1001, 5001, "director@astanait.edu.kz", 7, "Manager")
+        );
+
+        var firstSync = Instant.parse("2026-07-22T03:00:00Z");
+        cacheService.refreshReferenceData("du-token", firstSync);
+
+        bridgeClient.reportedEmployeeTotal = 2;
+        assertThatThrownBy(() -> cacheService.refreshReferenceData(
+                "du-token",
+                Instant.parse("2026-07-23T03:00:00Z")
+        )).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("snapshot is incomplete");
+
+        var employee = staffProfileRepository.findByDuEmployeeId(1001L).orElseThrow();
+        assertThat(employee.isActive()).isTrue();
+        assertThat(employee.getDuSyncedAt()).isEqualTo(firstSync);
+        assertThat(cacheEntryRepository.findById("reference-data").orElseThrow().getRefreshedAt())
+                .isEqualTo(firstSync);
+    }
+
+    @TestConfiguration
+    static class TestConfig {
+
+        @Bean
+        @Primary
+        MutableDigitalUniversityBridgeClient mutableDigitalUniversityBridgeClient() {
+            return new MutableDigitalUniversityBridgeClient();
+        }
+    }
+
+    static class MutableDigitalUniversityBridgeClient implements DigitalUniversityBridgeClient {
+
+        private final JsonNodeFactory json = JsonNodeFactory.instance;
+        private List<JsonNode> schools = List.of();
+        private List<JsonNode> programs = List.of();
+        private List<JsonNode> employees = List.of();
+        private List<JsonNode> disciplines = List.of();
+        private Integer reportedEmployeeTotal;
+
+        void reset() {
+            schools = List.of();
+            programs = List.of();
+            employees = List.of();
+            disciplines = List.of();
+            reportedEmployeeTotal = null;
+        }
+
+        @Override
+        public JsonNode getStudentByEmail(String email) {
+            return json.objectNode();
+        }
+
+        @Override
+        public JsonNode getStudentByEmail(String email, String bearerToken) {
+            return json.objectNode();
+        }
+
+        @Override
+        public JsonNode getStudents(Integer course, Integer schoolId, Integer programId, int page, int size) {
+            return json.objectNode();
+        }
+
+        @Override
+        public JsonNode getStudents(Integer course, Integer schoolId, Integer programId, int page, int size, String bearerToken) {
+            return json.objectNode();
+        }
+
+        @Override
+        public JsonNode getEmployees() {
+            return employeePage(0, 50);
+        }
+
+        @Override
+        public JsonNode getEmployees(Integer schoolId, int page, int size) {
+            return employeePage(page, size);
+        }
+
+        @Override
+        public JsonNode getEmployees(Integer schoolId, int page, int size, String bearerToken) {
+            return employeePage(page, size);
+        }
+
+        @Override
+        public JsonNode getEmployee(Integer employeeId) {
+            return findEmployee(employeeId);
+        }
+
+        @Override
+        public JsonNode getEmployee(Integer employeeId, String bearerToken) {
+            return findEmployee(employeeId);
+        }
+
+        @Override
+        public JsonNode getSchools() {
+            return itemsResponse(schools);
+        }
+
+        @Override
+        public JsonNode getSchools(Integer schoolId) {
+            return itemsResponse(schools);
+        }
+
+        @Override
+        public JsonNode getSchools(Integer schoolId, String bearerToken) {
+            return itemsResponse(schools);
+        }
+
+        @Override
+        public JsonNode getEducationPrograms() {
+            return itemsResponse(programs);
+        }
+
+        @Override
+        public JsonNode getEducationPrograms(Integer programId) {
+            return itemsResponse(programs);
+        }
+
+        @Override
+        public JsonNode getEducationPrograms(Integer programId, String bearerToken) {
+            return itemsResponse(programs);
+        }
+
+        @Override
+        public JsonNode getTeacherDisciplines() {
+            return itemsResponse(disciplines);
+        }
+
+        @Override
+        public JsonNode getTeacherDisciplines(Integer schoolId, Integer teacherId, Integer academicYear, Integer term) {
+            return itemsResponse(disciplines);
+        }
+
+        @Override
+        public JsonNode getTeacherDisciplines(
+                Integer schoolId,
+                Integer teacherId,
+                Integer academicYear,
+                Integer term,
+                String bearerToken
+        ) {
+            return itemsResponse(disciplines);
+        }
+
+        JsonNode school(int id, int headEmployeeId, String headEmail) {
+            var school = json.objectNode();
+            school.put("id", id);
+            school.put("schoolNameEn", "School " + id);
+            school.put("status", true);
+            var head = school.putObject("schoolHead");
+            head.put("employeeId", headEmployeeId);
+            head.put("userId", headEmployeeId + 10000);
+            head.put("email", headEmail);
+            return school;
+        }
+
+        JsonNode program(int id, int schoolId, String code) {
+            var program = json.objectNode();
+            program.put("id", id);
+            program.put("schoolId", schoolId);
+            program.put("code", code);
+            program.put("programNameEn", "Program " + code);
+            program.put("status", true);
+            return program;
+        }
+
+        JsonNode employee(int employeeId, int userId, String email, int schoolId, String position) {
+            var employee = json.objectNode();
+            employee.put("employeeId", employeeId);
+            employee.put("userId", userId);
+            employee.put("email", email);
+            employee.put("firstName", "Employee" + employeeId);
+            employee.put("lastName", "Test");
+            employee.set("position", namedRef(employeeId, position));
+            employee.set("department", namedRef(20, "Academic Office"));
+            employee.set("school", namedRef(schoolId, "School " + schoolId));
+            employee.set("status", namedRef(1, "Working"));
+            return employee;
+        }
+
+        JsonNode dismissedEmployee(int employeeId, int userId, String email, int schoolId, String position) {
+            var employee = (com.fasterxml.jackson.databind.node.ObjectNode) employee(
+                    employeeId,
+                    userId,
+                    email,
+                    schoolId,
+                    position
+            );
+            employee.set("status", namedRef(2, "Dismissed"));
+            return employee;
+        }
+
+        JsonNode discipline(int subjectId, int schoolId, int teacherId, String name) {
+            var discipline = json.objectNode();
+            discipline.set("subject", namedRef(subjectId, name));
+            discipline.set("school", namedRef(schoolId, "School " + schoolId));
+            discipline.set("degree", namedRef(1, "Bachelor"));
+            discipline.putArray("studyYears").add("2026-2027");
+            discipline.put("term", 1);
+            var language = discipline.putObject("languageName");
+            language.put("en", "English");
+            discipline.put("credits", 5);
+            var lessonType = discipline.putArray("lessonTypes").addObject();
+            lessonType.put("lessonTypeId", 1);
+            lessonType.put("lessonTypeNameEn", "Lecture");
+            var teacher = lessonType.putObject("teacher");
+            teacher.put("id", teacherId);
+            teacher.put("firstName", "Employee" + teacherId);
+            teacher.put("lastName", "Test");
+            return discipline;
+        }
+
+        private JsonNode employeePage(int page, int size) {
+            var response = json.objectNode();
+            var normalizedSize = Math.max(1, size);
+            var total = reportedEmployeeTotal == null ? employees.size() : reportedEmployeeTotal;
+            var from = Math.min(Math.max(0, page) * normalizedSize, employees.size());
+            var to = Math.min(from + normalizedSize, employees.size());
+            response.put("page", page);
+            response.put("pageSize", normalizedSize);
+            response.put("number", page);
+            response.put("totalElements", total);
+            response.put("totalPages", (int) Math.ceil(total / (double) normalizedSize));
+            var data = response.putArray("data");
+            employees.subList(from, to).forEach(data::add);
+            return response;
+        }
+
+        private JsonNode findEmployee(Integer employeeId) {
+            return employees.stream()
+                    .filter(item -> item.path("employeeId").asInt() == employeeId)
+                    .findFirst()
+                    .orElseGet(json::objectNode);
+        }
+
+        private JsonNode itemsResponse(List<JsonNode> values) {
+            var response = json.objectNode();
+            ArrayNode items = response.putArray("items");
+            values.forEach(items::add);
+            return response;
+        }
+
+        private JsonNode namedRef(int id, String nameEn) {
+            var node = json.objectNode();
+            node.put("id", id);
+            node.put("nameEn", nameEn);
+            return node;
+        }
+    }
+}

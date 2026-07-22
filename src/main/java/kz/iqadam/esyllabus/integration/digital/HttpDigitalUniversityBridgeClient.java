@@ -125,12 +125,12 @@ final class HttpDigitalUniversityBridgeClient implements DigitalUniversityBridge
 
     @Override
     public JsonNode getTeacherDisciplines() {
-        return getTeacherDisciplines(null, null, null, null, 0, 50);
+        return getTeacherDisciplines(null, null, null, null);
     }
 
     @Override
-    public JsonNode getTeacherDisciplines(Integer schoolId, Integer teacherId, Integer academicYear, Integer term, int page, int size) {
-        return getTeacherDisciplines(schoolId, teacherId, academicYear, term, page, size, currentToken());
+    public JsonNode getTeacherDisciplines(Integer schoolId, Integer teacherId, Integer academicYear, Integer term) {
+        return getTeacherDisciplines(schoolId, teacherId, academicYear, term, currentToken());
     }
 
     @Override
@@ -139,8 +139,6 @@ final class HttpDigitalUniversityBridgeClient implements DigitalUniversityBridge
             Integer teacherId,
             Integer academicYear,
             Integer term,
-            int page,
-            int size,
             String bearerToken
     ) {
         return get(
@@ -150,9 +148,7 @@ final class HttpDigitalUniversityBridgeClient implements DigitalUniversityBridge
                 queryParam("schoolId", schoolId),
                 queryParam("teacherId", teacherId),
                 queryParam("academicYear", academicYear),
-                queryParam("term", term),
-                queryParam("page", normalizedPage(page)),
-                queryParam("size", normalizedSize(size))
+                queryParam("term", term)
         );
     }
 

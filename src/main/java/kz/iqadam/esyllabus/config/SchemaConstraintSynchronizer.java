@@ -3,6 +3,7 @@ package kz.iqadam.esyllabus.config;
 import java.util.Arrays;
 import java.util.stream.Collectors;
 import javax.sql.DataSource;
+import kz.iqadam.esyllabus.directory.model.StaffRole;
 import kz.iqadam.esyllabus.syllabus.model.SyllabusStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,6 +22,7 @@ public class SchemaConstraintSynchronizer {
         return args -> {
             var jdbcTemplate = new JdbcTemplate(dataSource);
             synchronizeSyllabiStatusConstraint(jdbcTemplate);
+            synchronizeStaffRoleConstraint(jdbcTemplate);
         };
     }
 
@@ -39,6 +41,24 @@ public class SchemaConstraintSynchronizer {
             log.info("Synchronized syllabi_status_check with current SyllabusStatus enum values");
         } catch (Exception exception) {
             log.warn("Unable to synchronize syllabi_status_check: {}", exception.getMessage());
+        }
+    }
+
+    private void synchronizeStaffRoleConstraint(JdbcTemplate jdbcTemplate) {
+        var allowedRoles = Arrays.stream(StaffRole.values())
+                .map(Enum::name)
+                .map(value -> "'" + value + "'")
+                .collect(Collectors.joining(", "));
+
+        try {
+            jdbcTemplate.execute("alter table staff_profiles drop constraint if exists staff_profiles_role_check");
+            jdbcTemplate.execute(
+                    "alter table staff_profiles add constraint staff_profiles_role_check " +
+                            "check (role in (" + allowedRoles + "))"
+            );
+            log.info("Synchronized staff_profiles_role_check with current StaffRole enum values");
+        } catch (Exception exception) {
+            log.warn("Unable to synchronize staff_profiles_role_check: {}", exception.getMessage());
         }
     }
 }

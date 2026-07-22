@@ -4,7 +4,8 @@ public enum StaffRole {
     TEACHER,
     LECTURER,
     SCHOOL_DIRECTOR,
-    LIBRARIAN;
+    LIBRARIAN,
+    EMPLOYEE;
 
     public boolean isTeachingStaff() {
         return this == TEACHER || this == LECTURER;

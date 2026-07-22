@@ -59,6 +59,12 @@ public class StaffProfileEntity {
     @Column
     private Instant duCacheExpiresAt;
 
+    @Column
+    private Instant duDeletedAt;
+
+    @Column
+    private Boolean duEmploymentActive;
+
     public String getId() {
         return id;
     }
@@ -169,5 +175,25 @@ public class StaffProfileEntity {
 
     public void setDuCacheExpiresAt(Instant duCacheExpiresAt) {
         this.duCacheExpiresAt = duCacheExpiresAt;
+    }
+
+    public Instant getDuDeletedAt() {
+        return duDeletedAt;
+    }
+
+    public void setDuDeletedAt(Instant duDeletedAt) {
+        this.duDeletedAt = duDeletedAt;
+    }
+
+    public boolean isDuEmploymentActive() {
+        return !Boolean.FALSE.equals(duEmploymentActive);
+    }
+
+    public void setDuEmploymentActive(boolean duEmploymentActive) {
+        this.duEmploymentActive = duEmploymentActive;
+    }
+
+    public boolean isActive() {
+        return duDeletedAt == null && isDuEmploymentActive();
     }
 }

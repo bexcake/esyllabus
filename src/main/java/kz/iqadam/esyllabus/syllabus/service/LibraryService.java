@@ -93,6 +93,7 @@ public class LibraryService {
     public List<DisciplineCatalogItemResponse> getDisciplines(String search) {
         var normalizedSearch = normalized(search);
         return courseRepository.findAll().stream()
+                .filter(course -> course.isActive())
                 .filter(course -> normalizedSearch == null
                         || (course.getTitle() + " " + course.getProgram() + " " + course.getCode()).toLowerCase(Locale.ROOT)
                         .contains(normalizedSearch.toLowerCase(Locale.ROOT)))
@@ -161,7 +162,9 @@ public class LibraryService {
 
         int booksCached = 0;
         var syncedAt = Instant.now();
-        var courses = courseRepository.findAll();
+        var courses = courseRepository.findAll().stream()
+                .filter(course -> course.isActive())
+                .toList();
         int limit = Math.max(1, Math.min(megaProProperties.syncLimitPerCourse(), 20));
 
         for (var course : courses) {

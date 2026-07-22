@@ -4,6 +4,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.Instant;
 
 @Entity
 @Table(name = "courses")
@@ -45,6 +46,12 @@ public class CourseEntity {
 
     @Column(length = 2000)
     private String disciplineTagsCsv;
+
+    @Column
+    private Instant duSyncedAt;
+
+    @Column
+    private Instant duDeletedAt;
 
     public String getId() {
         return id;
@@ -140,5 +147,25 @@ public class CourseEntity {
 
     public void setDisciplineTagsCsv(String disciplineTagsCsv) {
         this.disciplineTagsCsv = disciplineTagsCsv;
+    }
+
+    public Instant getDuSyncedAt() {
+        return duSyncedAt;
+    }
+
+    public void setDuSyncedAt(Instant duSyncedAt) {
+        this.duSyncedAt = duSyncedAt;
+    }
+
+    public Instant getDuDeletedAt() {
+        return duDeletedAt;
+    }
+
+    public void setDuDeletedAt(Instant duDeletedAt) {
+        this.duDeletedAt = duDeletedAt;
+    }
+
+    public boolean isActive() {
+        return duDeletedAt == null;
     }
 }

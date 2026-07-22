@@ -176,12 +176,12 @@ class DigitalUniversityUserProvisioningServiceTests {
         }
 
         @Override
-        public JsonNode getTeacherDisciplines(Integer schoolId, Integer teacherId, Integer academicYear, Integer term, int page, int size) {
+        public JsonNode getTeacherDisciplines(Integer schoolId, Integer teacherId, Integer academicYear, Integer term) {
             return json.objectNode();
         }
 
         @Override
-        public JsonNode getTeacherDisciplines(Integer schoolId, Integer teacherId, Integer academicYear, Integer term, int page, int size, String bearerToken) {
+        public JsonNode getTeacherDisciplines(Integer schoolId, Integer teacherId, Integer academicYear, Integer term, String bearerToken) {
             return json.objectNode();
         }
 

@@ -41,6 +41,7 @@ public class DigitalUniversityCachedEmployeeController {
 
         var filtered = staffProfileRepository.findAll().stream()
                 .filter(profile -> profile.getDuEmployeeId() != null)
+                .filter(StaffProfileEntity::isActive)
                 .filter(profile -> normalizedSchoolId == null || normalizedSchoolId.equals(profile.getSchoolId()))
                 .filter(profile -> normalizedSearch == null || searchable(profile).contains(normalizedSearch))
                 .sorted(Comparator.comparing(StaffProfileEntity::getFullName, String.CASE_INSENSITIVE_ORDER))
@@ -57,6 +58,8 @@ public class DigitalUniversityCachedEmployeeController {
                 "data", data,
                 "items", data,
                 "page", normalizedPage,
+                "pageSize", normalizedSize,
+                "number", normalizedPage,
                 "size", normalizedSize,
                 "totalElements", filtered.size(),
                 "totalPages", totalPages

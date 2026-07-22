@@ -167,6 +167,18 @@ class ApplicationWorkflowIntegrationTests {
     }
 
     @Test
+    void nonBusinessEmployeeCanReadOwnProfileButCannotUseBusinessApi() throws Exception {
+        mockMvc.perform(get("/api/me")
+                        .with(duUser("employee", "Regular Employee", "employee")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.roles[0]").value("EMPLOYEE"));
+
+        mockMvc.perform(get("/api/directory/schools")
+                        .with(duUser("employee", "Regular Employee", "employee")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void exposesDiverseDirectoryFixturesForFrontendCases() throws Exception {
         JsonNode schools = readJson(get("/api/directory/schools")
                 .with(duUser("teacher", "Aigerim Sadykova", "teacher")));

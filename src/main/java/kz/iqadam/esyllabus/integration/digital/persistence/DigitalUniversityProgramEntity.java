@@ -37,6 +37,9 @@ public class DigitalUniversityProgramEntity {
     @Column(nullable = false)
     private Instant syncedAt;
 
+    @Column
+    private Instant deletedAt;
+
     public String getId() {
         return id;
     }
@@ -78,7 +81,7 @@ public class DigitalUniversityProgramEntity {
     }
 
     public boolean isActive() {
-        return active;
+        return active && deletedAt == null;
     }
 
     public void setActive(boolean active) {
@@ -99,5 +102,13 @@ public class DigitalUniversityProgramEntity {
 
     public void setSyncedAt(Instant syncedAt) {
         this.syncedAt = syncedAt;
+    }
+
+    public Instant getDeletedAt() {
+        return deletedAt;
+    }
+
+    public void setDeletedAt(Instant deletedAt) {
+        this.deletedAt = deletedAt;
     }
 }

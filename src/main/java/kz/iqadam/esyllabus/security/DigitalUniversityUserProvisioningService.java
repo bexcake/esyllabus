@@ -24,14 +24,13 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class DigitalUniversityUserProvisioningService {
 
-    private static final Set<String> DIRECTOR_MARKERS = Set.of(
-            "director", "dean", "head", "school_head", "директор", "декан", "руководитель", "меңгеруші"
-    );
     private static final Set<String> LIBRARIAN_MARKERS = Set.of(
             "librarian", "library", "библиотек", "кітапхан"
     );
     private static final Set<String> TEACHER_MARKERS = Set.of(
-            "teacher", "lecturer", "professor", "instructor", "преподав", "лектор", "профессор", "оқытушы"
+            "teacher", "lecturer", "professor", "instructor", "tutor",
+            "преподав", "лектор", "профессор", "доцент", "тьютор",
+            "оқытушы", "дәріскер"
     );
 
     private final DigitalUniversityBridgeClient digitalUniversityBridgeClient;
@@ -86,19 +85,15 @@ public class DigitalUniversityUserProvisioningService {
 
     private Optional<StaffProfileEntity> findExistingProfile(DigitalUniversityJwtClaims claims) {
         return staffProfileRepository.findByDuUserId(claims.userId())
-                .or(() -> staffProfileRepository.findByEmailIgnoreCase(claims.principal()));
+                .or(() -> staffProfileRepository.findByEmailIgnoreCase(claims.principal()))
+                .filter(StaffProfileEntity::isActive);
     }
 
     private AuthenticatedUser fallbackAuthenticatedUser(DigitalUniversityJwtClaims claims) {
-        var roles = claims.roles().isEmpty()
-                ? Set.of("TEACHER")
-                : claims.roles().stream()
-                .map(RoleNormalizer::normalizeRole)
-                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
         return new AuthenticatedUser(
                 claims.principal(),
                 claims.displayName(),
-                roles,
+                Set.of("EMPLOYEE"),
                 null,
                 claims.userId(),
                 claims.principal(),
@@ -113,6 +108,17 @@ public class DigitalUniversityUserProvisioningService {
 
     @Transactional
     public StaffProfileEntity upsertEmployee(JsonNode employee, String bearerToken, Instant cacheExpiresAt, Instant syncedAt) {
+        return upsertEmployee(employee, bearerToken, cacheExpiresAt, syncedAt, Set.of());
+    }
+
+    @Transactional
+    public StaffProfileEntity upsertEmployee(
+            JsonNode employee,
+            String bearerToken,
+            Instant cacheExpiresAt,
+            Instant syncedAt,
+            Set<Long> teachingEmployeeIds
+    ) {
         var employeeId = requiredEmployeeId(employee);
         var userId = userId(employee);
         var email = normalized(employee.path("email").asText(null));
@@ -137,12 +143,14 @@ public class DigitalUniversityUserProvisioningService {
         entity.setCabinet(entity.getCabinet());
         entity.setPositionTitle(namedRef(employee.path("position")));
         entity.setSchoolId(schoolId);
-        entity.setRole(resolveRole(employee, bearerToken, username, entity.getRole()));
+        entity.setRole(resolveRole(employee, bearerToken, username, teachingEmployeeIds));
         entity.setDuEmployeeId(employeeId);
         entity.setDuUserId(userId);
         entity.setDuRawJson(writeJson(employee));
         entity.setDuSyncedAt(syncedAt);
         entity.setDuCacheExpiresAt(cacheExpiresAt);
+        entity.setDuDeletedAt(null);
+        entity.setDuEmploymentActive(isEmploymentActive(employee.path("status")));
         return staffProfileRepository.save(entity);
     }
 
@@ -163,29 +171,49 @@ public class DigitalUniversityUserProvisioningService {
         );
     }
 
-    private StaffRole resolveRole(JsonNode employee, String bearerToken, String username, StaffRole existingRole) {
+    @Transactional(readOnly = true)
+    public List<StaffProfileEntity> getDigitalUniversityEmployees() {
+        return staffProfileRepository.findAll().stream()
+                .filter(profile -> profile.getDuEmployeeId() != null)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<SchoolEntity> getDigitalUniversitySchools() {
+        return schoolRepository.findAll().stream()
+                .filter(school -> school.getDuSyncedAt() != null)
+                .toList();
+    }
+
+    private StaffRole resolveRole(
+            JsonNode employee,
+            String bearerToken,
+            String username,
+            Set<Long> teachingEmployeeIds
+    ) {
         var employeeId = employeeId(employee);
         var schoolId = schoolId(employee);
         if (employeeId != null && isSchoolHead(employeeId, schoolId, username, bearerToken)) {
             return StaffRole.SCHOOL_DIRECTOR;
         }
 
-        var position = searchable(namedRef(employee.path("position")));
+        var position = searchableNamedRef(employee.path("position"));
         if (containsAny(position, LIBRARIAN_MARKERS)) {
             return StaffRole.LIBRARIAN;
         }
-        if (containsAny(position, DIRECTOR_MARKERS)) {
-            return StaffRole.SCHOOL_DIRECTOR;
-        }
-        if (containsAny(position, TEACHER_MARKERS)) {
+        if ((employeeId != null && teachingEmployeeIds.contains(employeeId))
+                || containsAny(position, TEACHER_MARKERS)) {
             return StaffRole.TEACHER;
         }
-        return existingRole == null ? StaffRole.TEACHER : existingRole;
+        return StaffRole.EMPLOYEE;
     }
 
     private boolean isSchoolHead(Long employeeId, String schoolId, String username, String bearerToken) {
         var school = schoolRepository.findById(schoolId);
         if (school.isPresent() && school.get().getDirectorUsername() != null) {
+            if (employeeId.equals(school.get().getDuHeadEmployeeId())) {
+                return true;
+            }
             var directorUsername = school.get().getDirectorUsername();
             if (directorUsername.equalsIgnoreCase(username)
                     || directorUsername.equalsIgnoreCase("du-employee-" + employeeId)) {
@@ -213,6 +241,10 @@ public class DigitalUniversityUserProvisioningService {
     }
 
     public void upsertSchool(JsonNode item) {
+        upsertSchool(item, Instant.now());
+    }
+
+    public void upsertSchool(JsonNode item, Instant syncedAt) {
         var id = longValue(item.path("id"));
         if (id == null) {
             return;
@@ -229,11 +261,16 @@ public class DigitalUniversityUserProvisioningService {
         ));
         var head = item.path("schoolHead");
         var headEmployeeId = longValue(head.path("employeeId"));
+        entity.setDuHeadEmployeeId(headEmployeeId);
+        entity.setDuHeadUserId(longValue(head.path("userId")));
         entity.setDirectorUsername(firstNonBlank(
                 normalized(head.path("email").asText(null)),
                 headEmployeeId == null ? null : "du-employee-" + headEmployeeId,
                 "du-school-" + id + "-director"
         ));
+        entity.setActive(!item.has("status") || item.path("status").asBoolean(true));
+        entity.setDuSyncedAt(syncedAt);
+        entity.setDuDeletedAt(null);
         schoolRepository.save(entity);
     }
 
@@ -246,6 +283,7 @@ public class DigitalUniversityUserProvisioningService {
         entity.setCode("DU-" + schoolId);
         entity.setName(defaulted(namedRef(schoolRef), "School " + schoolId));
         entity.setDirectorUsername("du-school-" + schoolId + "-director");
+        entity.setActive(true);
         schoolRepository.save(entity);
     }
 
@@ -272,6 +310,7 @@ public class DigitalUniversityUserProvisioningService {
             case SCHOOL_DIRECTOR -> "DIRECTOR";
             case LIBRARIAN -> "LIBRARIAN";
             case LECTURER, TEACHER -> "TEACHER";
+            case EMPLOYEE -> "EMPLOYEE";
         };
     }
 
@@ -388,6 +427,29 @@ public class DigitalUniversityUserProvisioningService {
                 normalized(node.path("kk").asText(null)),
                 normalized(node.path("name").asText(null))
         );
+    }
+
+    private String searchableNamedRef(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return "";
+        }
+        return String.join(" ", List.of(
+                Objects.toString(normalized(node.path("nameEn").asText(null)), ""),
+                Objects.toString(normalized(node.path("nameRu").asText(null)), ""),
+                Objects.toString(normalized(node.path("nameKk").asText(null)), ""),
+                Objects.toString(normalized(node.path("name").asText(null)), "")
+        )).toLowerCase(Locale.ROOT);
+    }
+
+    private boolean isEmploymentActive(JsonNode status) {
+        var statusId = longValue(status.path("id"));
+        if (Long.valueOf(2L).equals(statusId)) {
+            return false;
+        }
+        var value = searchableNamedRef(status);
+        return !containsAny(value, Set.of(
+                "dismissed", "terminated", "fired", "уволен", "жұмыстан босат"
+        ));
     }
 
     private boolean containsAny(String value, Set<String> markers) {

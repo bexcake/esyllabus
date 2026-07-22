@@ -6,8 +6,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import kz.iqadam.esyllabus.integration.digital.persistence.DigitalUniversityCacheEntryEntity;
 import kz.iqadam.esyllabus.integration.digital.persistence.DigitalUniversityCacheEntryRepository;
 import kz.iqadam.esyllabus.integration.digital.persistence.DigitalUniversityProgramEntity;
@@ -70,7 +72,7 @@ public class DigitalUniversityDirectoryCacheService {
         this.transactionTemplate = transactionTemplate;
     }
 
-    @Scheduled(cron = "${digital-university.cache.refresh-cron:0 0 */12 * * *}")
+    @Scheduled(cron = "${digital-university.cache.refresh-cron:0 0 3 * * *}")
     public void refreshFromLatestUserTokenIfConfigured() {
         requestRefreshWhenTokenAvailable("scheduled");
     }
@@ -167,35 +169,66 @@ public class DigitalUniversityDirectoryCacheService {
         var maxPages = maxPages();
 
         var schools = items(digitalUniversityBridgeClient.getSchools(null, bearerToken));
-        schools.forEach(userProvisioningService::upsertSchool);
+        var seenSchoolIds = new LinkedHashSet<String>();
+        for (var school : schools) {
+            var schoolId = requiredLong(school.path("id"), "Digital University school id is missing");
+            seenSchoolIds.add(String.valueOf(schoolId));
+            userProvisioningService.upsertSchool(school, now);
+        }
 
         var programs = items(digitalUniversityBridgeClient.getEducationPrograms(null, bearerToken));
-        programs.forEach(program -> upsertProgram(program, now));
+        var seenProgramIds = new LinkedHashSet<Long>();
+        for (var program : programs) {
+            seenProgramIds.add(upsertProgram(program, now));
+        }
+
+        var teacherDisciplines = items(
+                digitalUniversityBridgeClient.getTeacherDisciplines(null, null, null, null, bearerToken)
+        );
+        var teachingEmployeeIds = teachingEmployeeIds(teacherDisciplines);
+        var seenCourseIds = new LinkedHashSet<String>();
+        for (var item : teacherDisciplines) {
+            seenCourseIds.add(upsertCourseFromTeacherDiscipline(item, now));
+        }
 
         var employees = collectPaged(
                 (page, size) -> digitalUniversityBridgeClient.getEmployees(null, page, size, bearerToken),
                 pageSize,
                 maxPages
         );
-        employees.stream()
-                .filter(employee -> longValue(employee.path("employeeId")) != null || longValue(employee.path("id")) != null)
-                .forEach(employee -> userProvisioningService.upsertEmployee(employee, bearerToken, expiresAt, now));
+        var seenEmployeeIds = new LinkedHashSet<Long>();
+        for (var employee : employees) {
+            var employeeId = requiredLong(employee.path("employeeId"), "Digital University employeeId is missing");
+            if (!seenEmployeeIds.add(employeeId)) {
+                throw new IllegalStateException("Digital University returned duplicate employeeId " + employeeId);
+            }
+            userProvisioningService.upsertEmployee(
+                    employee,
+                    bearerToken,
+                    expiresAt,
+                    now,
+                    teachingEmployeeIds
+            );
+        }
 
-        var teacherDisciplines = collectPaged(
-                (page, size) -> digitalUniversityBridgeClient.getTeacherDisciplines(null, null, null, null, page, size, bearerToken),
-                pageSize,
-                maxPages
-        );
-        teacherDisciplines.forEach(item -> upsertCourseFromTeacherDiscipline(item, now));
+        reconcileMissingSchools(seenSchoolIds, now);
+        reconcileMissingPrograms(seenProgramIds, now);
+        reconcileMissingEmployees(seenEmployeeIds, now);
+        reconcileMissingCourses(seenCourseIds, now);
 
         markReferenceDataSynced(now, expiresAt);
+        log.info(
+                "digital_university_sync_snapshot schools={} programs={} employees={} teachingEmployees={} disciplines={}",
+                seenSchoolIds.size(),
+                seenProgramIds.size(),
+                seenEmployeeIds.size(),
+                teachingEmployeeIds.size(),
+                seenCourseIds.size()
+        );
     }
 
-    private void upsertProgram(JsonNode item, Instant now) {
-        var externalProgramId = longValue(item.path("id"));
-        if (externalProgramId == null) {
-            return;
-        }
+    private Long upsertProgram(JsonNode item, Instant now) {
+        var externalProgramId = requiredLong(item.path("id"), "Digital University program id is missing");
         var entity = programRepository.findByExternalProgramId(externalProgramId)
                 .orElseGet(DigitalUniversityProgramEntity::new);
         entity.setId("du-program-" + externalProgramId);
@@ -212,18 +245,21 @@ public class DigitalUniversityDirectoryCacheService {
         entity.setActive(!item.has("status") || item.path("status").asBoolean(true));
         entity.setRawJson(writeJson(item));
         entity.setSyncedAt(now);
+        entity.setDeletedAt(null);
         programRepository.save(entity);
+        return externalProgramId;
     }
 
-    private void upsertCourseFromTeacherDiscipline(JsonNode item, Instant now) {
-        var subjectId = longValue(item.path("subjectId"));
+    private String upsertCourseFromTeacherDiscipline(JsonNode item, Instant now) {
+        var subjectId = firstLong(item.path("subject").path("id"), item.path("subjectId"));
         if (subjectId == null) {
-            return;
+            throw new IllegalStateException("Digital University teacher discipline subject.id is missing");
         }
 
-        var entity = courseRepository.findById("du-subject-" + subjectId)
+        var courseId = "du-subject-" + subjectId;
+        var entity = courseRepository.findById(courseId)
                 .orElseGet(CourseEntity::new);
-        entity.setId("du-subject-" + subjectId);
+        entity.setId(courseId);
         entity.setTitle(firstNonBlank(
                 namedRef(item.path("subject")),
                 namedRef(item.path("discipline")),
@@ -252,11 +288,14 @@ public class DigitalUniversityDirectoryCacheService {
         entity.setTrimester(termName(item.path("term")));
         entity.setLanguageOfInstruction(firstNonBlank(langName(item.path("languageName")), "English"));
         entity.setCredits(Math.max(1, integerValue(item.path("credits"), 1)));
-        entity.setInstructorsCsv(instructorsCsv(item.path("teachers")));
+        entity.setInstructorsCsv(instructorsCsv(item.path("lessonTypes")));
         entity.setDisciplineTagsCsv(CourseMetadataSupport.toCsv(
                 CourseMetadataSupport.defaultTags(entity.getTitle(), entity.getProgram(), entity.getCode())
         ));
+        entity.setDuSyncedAt(now);
+        entity.setDuDeletedAt(null);
         courseRepository.save(entity);
+        return courseId;
     }
 
     private List<JsonNode> collectPaged(PagedFetch fetchPage, int pageSize, int maxPages) {
@@ -269,14 +308,19 @@ public class DigitalUniversityDirectoryCacheService {
         if (totalItems != null && totalItems > result.size() && totalItems <= (long) pageSize * maxPages) {
             var allResponse = fetchPage.fetch(0, Math.toIntExact(totalItems));
             var allItems = items(allResponse);
-            if (allItems.size() > result.size()) {
+            if (allItems.size() >= totalItems) {
                 return allItems;
             }
         }
 
         var firstTotalPages = totalPages(firstResponse, pageSize);
+        if (firstTotalPages != null && firstTotalPages > maxPages) {
+            throw new IllegalStateException(
+                    "Digital University response requires " + firstTotalPages + " pages, maxPages=" + maxPages
+            );
+        }
         if (firstTotalPages != null && firstTotalPages <= 1) {
-            return result;
+            return requireCompleteSnapshot(result, totalItems);
         }
         if (firstTotalPages == null && firstItems.size() < pageSize) {
             return result;
@@ -295,7 +339,68 @@ public class DigitalUniversityDirectoryCacheService {
                 break;
             }
         }
+        return requireCompleteSnapshot(result, totalItems);
+    }
+
+    private List<JsonNode> requireCompleteSnapshot(List<JsonNode> result, Long totalItems) {
+        if (totalItems != null && result.size() < totalItems) {
+            throw new IllegalStateException(
+                    "Digital University employee snapshot is incomplete: expected " + totalItems + ", received " + result.size()
+            );
+        }
         return result;
+    }
+
+    private Set<Long> teachingEmployeeIds(List<JsonNode> teacherDisciplines) {
+        var result = new LinkedHashSet<Long>();
+        for (var discipline : teacherDisciplines) {
+            var lessonTypes = discipline.path("lessonTypes");
+            if (!lessonTypes.isArray()) {
+                continue;
+            }
+            for (var lessonType : lessonTypes) {
+                var teacherId = longValue(lessonType.path("teacher").path("id"));
+                if (teacherId != null) {
+                    result.add(teacherId);
+                }
+            }
+        }
+        return Set.copyOf(result);
+    }
+
+    private void reconcileMissingSchools(Set<String> seenSchoolIds, Instant now) {
+        for (var school : userProvisioningService.getDigitalUniversitySchools()) {
+            if (!seenSchoolIds.contains(school.getId()) && school.getDuDeletedAt() == null) {
+                school.setDuDeletedAt(now);
+            }
+        }
+    }
+
+    private void reconcileMissingPrograms(Set<Long> seenProgramIds, Instant now) {
+        for (var program : programRepository.findAll()) {
+            if (!seenProgramIds.contains(program.getExternalProgramId()) && program.getDeletedAt() == null) {
+                program.setActive(false);
+                program.setDeletedAt(now);
+            }
+        }
+    }
+
+    private void reconcileMissingEmployees(Set<Long> seenEmployeeIds, Instant now) {
+        for (var employee : userProvisioningService.getDigitalUniversityEmployees()) {
+            if (!seenEmployeeIds.contains(employee.getDuEmployeeId()) && employee.getDuDeletedAt() == null) {
+                employee.setDuDeletedAt(now);
+            }
+        }
+    }
+
+    private void reconcileMissingCourses(Set<String> seenCourseIds, Instant now) {
+        for (var course : courseRepository.findAll()) {
+            if (course.getDuSyncedAt() != null
+                    && !seenCourseIds.contains(course.getId())
+                    && course.getDuDeletedAt() == null) {
+                course.setDuDeletedAt(now);
+            }
+        }
     }
 
     @FunctionalInterface
@@ -362,7 +467,7 @@ public class DigitalUniversityDirectoryCacheService {
 
     private Duration refreshInterval() {
         var value = properties.cache() == null ? null : properties.cache().refreshInterval();
-        return value == null ? Duration.ofHours(12) : value;
+        return value == null ? Duration.ofHours(24) : value;
     }
 
     private Duration failureCooldown() {
@@ -449,12 +554,13 @@ public class DigitalUniversityDirectoryCacheService {
         );
     }
 
-    private String instructorsCsv(JsonNode teachers) {
-        if (!teachers.isArray()) {
+    private String instructorsCsv(JsonNode lessonTypes) {
+        if (!lessonTypes.isArray()) {
             return "";
         }
         var names = new ArrayList<String>();
-        for (var teacher : teachers) {
+        for (var lessonType : lessonTypes) {
+            var teacher = lessonType.path("teacher");
             names.add(firstNonBlank(
                     normalized(teacher.path("fullName").asText(null)),
                     String.join(" ", List.of(
@@ -468,6 +574,14 @@ public class DigitalUniversityDirectoryCacheService {
                 .map(this::normalized)
                 .filter(Objects::nonNull)
                 .toList());
+    }
+
+    private Long requiredLong(JsonNode node, String message) {
+        var value = longValue(node);
+        if (value == null) {
+            throw new IllegalStateException(message);
+        }
+        return value;
     }
 
     private String namedRef(JsonNode node) {

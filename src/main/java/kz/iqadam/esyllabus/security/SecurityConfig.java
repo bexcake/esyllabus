@@ -29,6 +29,12 @@ public class SecurityConfig {
                                 "/swagger-ui/**",
                                 "/v3/api-docs/**"
                         ).permitAll()
+                        .requestMatchers(
+                                "/api/me",
+                                "/api/auth/me",
+                                "/api/auth/access-denied"
+                        ).authenticated()
+                        .requestMatchers("/api/**").hasAnyRole("TEACHER", "DIRECTOR", "LIBRARIAN")
                         .anyRequest().authenticated()
                 )
                 .httpBasic(httpBasic -> httpBasic.disable())

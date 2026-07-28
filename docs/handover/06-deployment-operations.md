@@ -55,12 +55,14 @@ curl http://<host>:<APP_PORT>/api/public/health
 | `APP_PORT` | Yes | `8084` | Внешний порт backend. |
 | `DU_ENABLED` | Yes | `true` | Включить DU. |
 | `DU_BASE_URL` | Yes | `https://bridge-du.astanait.edu.kz` | DU bridge. |
+| `DU_CONNECT_TIMEOUT` | Optional | `5s` | Timeout соединения с DU. |
+| `DU_READ_TIMEOUT` | Optional | `30s` | Timeout чтения полного DU snapshot. |
 | `DU_JWT_ENABLED` | Yes | `true` | Включить DU JWT validation. |
 | `DU_JWT_SECRET` | Yes | `***` | Передавать секретно. |
 | `DU_CACHE_ENABLED` | Recommended | `true` | Включить sync справочников. |
-| `DU_CACHE_REFRESH_INTERVAL` | Optional | `12h` | TTL локального marker. |
-| `DU_CACHE_REFRESH_CRON` | Optional | `0 0 */12 * * *` | Cron sync каждые 12 часов. |
-| `DU_CACHE_PAGE_SIZE` | Optional | `100` | Page size DU employees/disciplines. |
+| `DU_CACHE_REFRESH_INTERVAL` | Optional | `24h` | TTL локального marker. |
+| `DU_CACHE_REFRESH_CRON` | Optional | `0 0 3 * * *` | Ежедневный sync в 03:00. |
+| `DU_CACHE_PAGE_SIZE` | Optional | `100` | Page size DU employees. |
 | `DU_CACHE_MAX_PAGES` | Optional | `50` | Защита от бесконечной пагинации. |
 
 Не задавать:

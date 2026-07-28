@@ -32,7 +32,7 @@ public class DigitalUniversityDirectoryCacheService {
 
     private static final Logger log = LoggerFactory.getLogger(DigitalUniversityDirectoryCacheService.class);
 
-    private static final String REFERENCE_DATA_CACHE_KEY = "reference-data";
+    private static final String REFERENCE_DATA_CACHE_KEY = "reference-data-v2";
 
     private final DigitalUniversityBridgeClient digitalUniversityBridgeClient;
     private final DigitalUniversityProperties properties;
@@ -388,7 +388,7 @@ public class DigitalUniversityDirectoryCacheService {
     private void reconcileMissingEmployees(Set<Long> seenEmployeeIds, Instant now) {
         for (var employee : userProvisioningService.getDigitalUniversityEmployees()) {
             if (!seenEmployeeIds.contains(employee.getDuEmployeeId()) && employee.getDuDeletedAt() == null) {
-                employee.setDuDeletedAt(now);
+                userProvisioningService.markEmployeeDeleted(employee, now);
             }
         }
     }

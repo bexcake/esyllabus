@@ -20,12 +20,14 @@ Backend не использует Basic Auth и не имеет отдельно
 | --- | --- | --- |
 | `DU_ENABLED` | Включить DU-интеграцию. | `true` |
 | `DU_BASE_URL` | Base URL DU bridge. | `https://bridge-du.astanait.edu.kz` |
+| `DU_CONNECT_TIMEOUT` | Timeout установления соединения. | `5s` |
+| `DU_READ_TIMEOUT` | Timeout полного ответа, включая большой employees snapshot. | `30s` |
 | `DU_JWT_ENABLED` | Включить JWT validation. | `true` |
 | `DU_JWT_SECRET` | HMAC secret для проверки DU JWT. | Передается секретно |
 | `DU_CACHE_ENABLED` | Включить sync справочников. | `true` |
-| `DU_CACHE_REFRESH_INTERVAL` | TTL локального marker sync. | `12h` |
-| `DU_CACHE_REFRESH_CRON` | Расписание sync. | `0 0 */12 * * *` |
-| `DU_CACHE_PAGE_SIZE` | Размер страницы для paginated DU endpoints. | `100` |
+| `DU_CACHE_REFRESH_INTERVAL` | TTL локального marker sync. | `24h` |
+| `DU_CACHE_REFRESH_CRON` | Ежедневное расписание sync. | `0 0 3 * * *` |
+| `DU_CACHE_PAGE_SIZE` | Размер страницы для paginated employees endpoint. | `100` |
 | `DU_CACHE_MAX_PAGES` | Защита от бесконечной пагинации. | `50` |
 
 `DU_SERVICE_TOKEN` не используется и не должен задаваться в CI/CD variables.
@@ -57,8 +59,12 @@ sequenceDiagram
     BE->>BE: if reference data stale, schedule background sync
     BE->>DU: GET schools/employees/programs/disciplines using user token
     DU-->>BE: reference data
-    BE->>DB: upsert local cache tables
+    BE->>DB: atomic upsert and soft-delete missing records
 ```
+
+Sync сначала полностью получает все ответы DU. Только после успешной загрузки backend обновляет локальные записи и выставляет время удаления тем сотрудникам, школам, программам и дисциплинам, которых больше нет в новом снимке. Повторно появившаяся запись автоматически восстанавливается.
+
+Роли сотрудников определяются по данным DU: директора — по `schools.schoolHead.employeeId`, преподаватели — по `teacher_disciplines.lessonTypes.teacher.id` и мультиязычным названиям преподавательских должностей, библиотекари — по названию должности. Остальные сотрудники сохраняются с технической ролью `EMPLOYEE`, но не имеют доступа к бизнес-API. Статус `Dismissed` исключает сотрудника из актуальных справочников, статус `On leave` остаётся активным.
 
 ### 1.5. Если cron сработал без токена
 
@@ -93,7 +99,18 @@ Expected response shape:
   "positionTitle": "Senior Lecturer",
   "status": "Working",
   "duSyncedAt": "2026-06-29T08:00:00Z",
-  "duProfile": {}
+  "duProfile": {},
+  "schoolAssignments": [
+    {
+      "organizationId": 1,
+      "departmentTypeId": 2,
+      "schoolId": "1",
+      "schoolName": "School of ...",
+      "positionTitle": "Senior Lecturer",
+      "status": "Working",
+      "active": true
+    }
+  ]
 }
 ```
 
@@ -170,4 +187,3 @@ sequenceDiagram
 | DU sync не стартует после рестарта | Еще не было валидного пользовательского токена. | Выполнить любой защищенный запрос с DU JWT. |
 | `429 Too Many Requests` от DU | Частые запросы к DU. | Проверить cooldown и cron; обычные API не должны напрямую дергать DU. |
 | Пустой список книг | MegaPro выключен или cache пустой. | `megapro.enabled`, `POST /api/library/megapro/sync`, таблица `megapro_cache`. |
-

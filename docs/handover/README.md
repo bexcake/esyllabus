@@ -13,6 +13,7 @@
 | [05-integration-guide.md](05-integration-guide.md) | Справка по интеграциям с Digital University и MegaPro, включая примеры запросов и sequence-диаграммы. |
 | [06-deployment-operations.md](06-deployment-operations.md) | Инструкции запуска, Docker Compose, CI/CD variables, эксплуатация и диагностика. |
 | [07-acceptance-checklist.md](07-acceptance-checklist.md) | Checklist приемки проекта принимающей стороной. |
+| [08-du-multiple-assignments.md](08-du-multiple-assignments.md) | Контракт и обработка нескольких назначений одного сотрудника в DU. |
 
 ## Что нужно заполнить перед официальной передачей
 
@@ -30,4 +31,3 @@
 ## Важное по секретам
 
 Секреты не должны храниться в документации или Git. Значения `POSTGRES_PASSWORD`, `DU_JWT_SECRET`, пароли серверов и CI/CD credentials передаются отдельным защищенным каналом.
-

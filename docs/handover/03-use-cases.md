@@ -42,7 +42,7 @@
 
 **Основной поток:**
 
-1. Backend проверяет marker `du_cache_entries.reference-data`.
+1. Backend проверяет marker актуальной версии snapshot в `du_cache_entries`.
 2. Если данные свежие, sync не запускается.
 3. Если данные устарели и есть валидный пользовательский токен, backend запускает background sync.
 4. Backend получает DU employees, schools, education programs, teacher disciplines.
@@ -240,4 +240,3 @@
 | Силлабус | `GET /api/syllabi/{syllabusId}/export-pdf` | PDF |
 | Все библиотечные заявки | `GET /api/library/requests/export` | XLSX |
 | Одна форма заявки | `GET /api/library/requests/{requestId}/export-form` | XLSX |
-

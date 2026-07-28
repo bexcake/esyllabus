@@ -1,5 +1,7 @@
 package kz.iqadam.esyllabus.directory.api;
 
+import java.util.List;
+
 public record StaffPickerOptionResponse(
         String username,
         String fullName,
@@ -7,6 +9,7 @@ public record StaffPickerOptionResponse(
         String positionTitle,
         String schoolId,
         String schoolName,
-        String role
+        String role,
+        List<StaffAssignmentResponse> schoolAssignments
 ) {
 }

@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Set;
 import kz.iqadam.esyllabus.directory.model.StaffRole;
+import kz.iqadam.esyllabus.directory.persistence.StaffAssignmentRepository;
 import kz.iqadam.esyllabus.directory.persistence.StaffProfileRepository;
 import kz.iqadam.esyllabus.integration.digital.DigitalUniversityBridgeClient;
 import org.junit.jupiter.api.Test;
@@ -32,10 +33,14 @@ class DigitalUniversityUserProvisioningServiceTests {
     private StaffProfileRepository staffProfileRepository;
 
     @Autowired
+    private StaffAssignmentRepository staffAssignmentRepository;
+
+    @Autowired
     private FakeDigitalUniversityBridgeClient bridgeClient;
 
     @Test
     void provisionsEmployeeFromLocalSyncWithoutCallingDigitalUniversity() {
+        provisioningService.upsertSchool(bridgeClient.schools().path("items").get(0));
         provisioningService.upsertEmployee(
                 bridgeClient.employee(1001, 5001),
                 "sync-token",
@@ -70,6 +75,14 @@ class DigitalUniversityUserProvisioningServiceTests {
         assertThat(profile.getRole()).isEqualTo(StaffRole.SCHOOL_DIRECTOR);
         assertThat(profile.getDuRawJson()).contains("\"employeeId\":1001");
         assertThat(profile.getDuCacheExpiresAt()).isAfter(Instant.now());
+        assertThat(staffAssignmentRepository.findByDuEmployeeId(1001L))
+                .singleElement()
+                .satisfies(assignment -> {
+                    assertThat(assignment.getSchoolId()).isEqualTo("7");
+                    assertThat(assignment.isActiveSchoolAssignment()).isTrue();
+                });
+        assertThat(user.schoolAssignments()).singleElement()
+                .satisfies(assignment -> assertThat(assignment.schoolId()).isEqualTo("7"));
     }
 
     @TestConfiguration

@@ -16,11 +16,14 @@ import java.util.stream.Collectors;
 import kz.iqadam.esyllabus.directory.api.DirectoryOptionResponse;
 import kz.iqadam.esyllabus.directory.api.ProgramDirectoryResponse;
 import kz.iqadam.esyllabus.directory.api.SchoolResponse;
+import kz.iqadam.esyllabus.directory.api.StaffAssignmentResponse;
 import kz.iqadam.esyllabus.directory.api.StaffPickerOptionResponse;
 import kz.iqadam.esyllabus.directory.api.StaffProfileResponse;
 import kz.iqadam.esyllabus.directory.model.StaffRole;
 import kz.iqadam.esyllabus.directory.persistence.SchoolEntity;
 import kz.iqadam.esyllabus.directory.persistence.SchoolRepository;
+import kz.iqadam.esyllabus.directory.persistence.StaffAssignmentEntity;
+import kz.iqadam.esyllabus.directory.persistence.StaffAssignmentRepository;
 import kz.iqadam.esyllabus.directory.persistence.StaffProfileEntity;
 import kz.iqadam.esyllabus.directory.persistence.StaffProfileRepository;
 import kz.iqadam.esyllabus.integration.digital.persistence.DigitalUniversityProgramEntity;
@@ -63,6 +66,7 @@ public class DirectoryService {
 
     private final SchoolRepository schoolRepository;
     private final StaffProfileRepository staffProfileRepository;
+    private final StaffAssignmentRepository staffAssignmentRepository;
     private final DigitalUniversityProgramRepository digitalUniversityProgramRepository;
     private final CourseRepository courseRepository;
     private final SyllabusRepository syllabusRepository;
@@ -70,23 +74,30 @@ public class DirectoryService {
     public DirectoryService(
             SchoolRepository schoolRepository,
             StaffProfileRepository staffProfileRepository,
+            StaffAssignmentRepository staffAssignmentRepository,
             DigitalUniversityProgramRepository digitalUniversityProgramRepository,
             CourseRepository courseRepository,
             SyllabusRepository syllabusRepository
     ) {
         this.schoolRepository = schoolRepository;
         this.staffProfileRepository = staffProfileRepository;
+        this.staffAssignmentRepository = staffAssignmentRepository;
         this.digitalUniversityProgramRepository = digitalUniversityProgramRepository;
         this.courseRepository = courseRepository;
         this.syllabusRepository = syllabusRepository;
     }
 
     public List<SchoolResponse> getSchools() {
-        var staffBySchoolId = staffProfileRepository.findAll().stream()
+        var activeProfiles = staffProfileRepository.findAll().stream()
                 .filter(StaffProfileEntity::isActive)
-                .collect(Collectors.groupingBy(StaffProfileEntity::getSchoolId));
-        var staffByUsername = staffProfileRepository.findAll().stream()
-                .filter(StaffProfileEntity::isActive)
+                .toList();
+        var assignmentsByProfile = getActiveSchoolAssignmentsByProfileId();
+        var staffCountBySchoolId = activeProfiles.stream()
+                .flatMap(profile -> schoolIds(profile, assignmentsByProfile).stream()
+                        .map(schoolId -> Map.entry(schoolId, profile.getId())))
+                .distinct()
+                .collect(Collectors.groupingBy(Map.Entry::getKey, Collectors.counting()));
+        var staffByUsername = activeProfiles.stream()
                 .collect(Collectors.toMap(StaffProfileEntity::getUsername, Function.identity(), (left, right) -> left));
 
         return schoolRepository.findAll().stream()
@@ -100,7 +111,7 @@ public class DirectoryService {
                         Optional.ofNullable(staffByUsername.get(school.getDirectorUsername()))
                                 .map(StaffProfileEntity::getFullName)
                                 .orElse(school.getDirectorUsername()),
-                        staffBySchoolId.getOrDefault(school.getId(), List.of()).size()
+                        staffCountBySchoolId.getOrDefault(school.getId(), 0L).intValue()
                 ))
                 .toList();
     }
@@ -197,16 +208,24 @@ public class DirectoryService {
 
     public List<StaffProfileResponse> getStaff(String schoolId, String role) {
         var schoolNames = getSchoolNames();
+        var assignmentsByProfile = getActiveSchoolAssignmentsByProfileId();
+        var normalizedSchoolId = normalized(schoolId);
         var normalizedRole = normalized(role);
 
         return staffProfileRepository.findAll().stream()
                 .filter(StaffProfileEntity::isActive)
-                .filter(item -> normalized(schoolId) == null || item.getSchoolId().equalsIgnoreCase(schoolId.trim()))
+                .filter(item -> normalizedSchoolId == null
+                        || hasSchool(item, normalizedSchoolId, assignmentsByProfile))
                 .filter(item -> normalizedRole == null
                         || item.getRole().apiValue().equalsIgnoreCase(normalizedRole)
                         || item.getRole().name().equalsIgnoreCase(normalizedRole))
                 .sorted(Comparator.comparing(StaffProfileEntity::getFullName))
-                .map(item -> toStaffProfileResponse(item, schoolNames))
+                .map(item -> toStaffProfileResponse(
+                        item,
+                        schoolNames,
+                        assignmentsByProfile.getOrDefault(item.getId(), List.of()),
+                        normalizedSchoolId
+                ))
                 .toList();
     }
 
@@ -214,24 +233,41 @@ public class DirectoryService {
         var staff = staffProfileRepository.findByUsername(username)
                 .filter(StaffProfileEntity::isActive)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Staff profile not found"));
-        return toStaffProfileResponse(staff, getSchoolNames());
+        var assignmentsByProfile = getActiveSchoolAssignmentsByProfileId();
+        return toStaffProfileResponse(
+                staff,
+                getSchoolNames(),
+                assignmentsByProfile.getOrDefault(staff.getId(), List.of()),
+                staff.getSchoolId()
+        );
     }
 
     public List<StaffPickerOptionResponse> getStaffPicker(String schoolId, String role, String search) {
         var schoolNames = getSchoolNames();
+        var assignmentsByProfile = getActiveSchoolAssignmentsByProfileId();
         var normalizedSchoolId = normalized(schoolId);
         var normalizedRole = normalized(role);
         var normalizedSearch = normalized(search);
 
         return staffProfileRepository.findAll().stream()
                 .filter(StaffProfileEntity::isActive)
-                .filter(item -> normalizedSchoolId == null || item.getSchoolId().equalsIgnoreCase(normalizedSchoolId))
+                .filter(item -> normalizedSchoolId == null
+                        || hasSchool(item, normalizedSchoolId, assignmentsByProfile))
                 .filter(item -> normalizedRole == null
                         || item.getRole().apiValue().equalsIgnoreCase(normalizedRole)
                         || item.getRole().name().equalsIgnoreCase(normalizedRole))
-                .filter(item -> normalizedSearch == null || searchable(item).contains(normalizedSearch.toLowerCase(Locale.ROOT)))
+                .filter(item -> normalizedSearch == null
+                        || searchable(
+                                item,
+                                assignmentsByProfile.getOrDefault(item.getId(), List.of())
+                        ).contains(normalizedSearch.toLowerCase(Locale.ROOT)))
                 .sorted(Comparator.comparing(StaffProfileEntity::getFullName))
-                .map(item -> toStaffPickerOption(item, schoolNames.getOrDefault(item.getSchoolId(), item.getSchoolId())))
+                .map(item -> toStaffPickerOption(
+                        item,
+                        schoolNames,
+                        assignmentsByProfile.getOrDefault(item.getId(), List.of()),
+                        normalizedSchoolId
+                ))
                 .toList();
     }
 
@@ -250,12 +286,18 @@ public class DirectoryService {
         final String effectiveSchoolId = resolvedSchoolId;
         final String effectiveExcludedUsername = excludedUsername;
         var schoolNames = getSchoolNames();
+        var assignmentsByProfile = getActiveSchoolAssignmentsByProfileId();
         return staffProfileRepository.findAll().stream()
                 .filter(StaffProfileEntity::isActive)
                 .filter(item -> item.getRole().isTeachingStaff())
                 .filter(item -> effectiveExcludedUsername == null || !item.getUsername().equalsIgnoreCase(effectiveExcludedUsername))
-                .sorted(staffPriorityComparator(effectiveSchoolId))
-                .map(item -> toStaffPickerOption(item, schoolNames.getOrDefault(item.getSchoolId(), item.getSchoolId())))
+                .sorted(staffPriorityComparator(effectiveSchoolId, assignmentsByProfile))
+                .map(item -> toStaffPickerOption(
+                        item,
+                        schoolNames,
+                        assignmentsByProfile.getOrDefault(item.getId(), List.of()),
+                        effectiveSchoolId
+                ))
                 .collect(Collectors.toMap(
                         StaffPickerOptionResponse::username,
                         item -> item,
@@ -268,26 +310,39 @@ public class DirectoryService {
 
     public List<StaffPickerOptionResponse> getAllowedDirectors(String schoolId) {
         var schoolNames = getSchoolNames();
+        var assignmentsByProfile = getActiveSchoolAssignmentsByProfileId();
         var normalizedSchoolId = normalized(schoolId);
 
         return staffProfileRepository.findAll().stream()
                 .filter(StaffProfileEntity::isActive)
                 .filter(item -> item.getRole() == StaffRole.SCHOOL_DIRECTOR)
-                .sorted(staffPriorityComparator(normalizedSchoolId))
-                .map(item -> toStaffPickerOption(item, schoolNames.getOrDefault(item.getSchoolId(), item.getSchoolId())))
+                .sorted(staffPriorityComparator(normalizedSchoolId, assignmentsByProfile))
+                .map(item -> toStaffPickerOption(
+                        item,
+                        schoolNames,
+                        assignmentsByProfile.getOrDefault(item.getId(), List.of()),
+                        normalizedSchoolId
+                ))
                 .toList();
     }
 
     public List<StaffPickerOptionResponse> getAllowedInstructors(String schoolId) {
         var schoolNames = getSchoolNames();
+        var assignmentsByProfile = getActiveSchoolAssignmentsByProfileId();
         var normalizedSchoolId = normalized(schoolId);
 
         return staffProfileRepository.findAll().stream()
                 .filter(StaffProfileEntity::isActive)
-                .filter(item -> normalizedSchoolId == null || item.getSchoolId().equalsIgnoreCase(normalizedSchoolId))
+                .filter(item -> normalizedSchoolId == null
+                        || hasSchool(item, normalizedSchoolId, assignmentsByProfile))
                 .filter(item -> item.getRole().isTeachingStaff())
                 .sorted(Comparator.comparing(StaffProfileEntity::getFullName))
-                .map(item -> toStaffPickerOption(item, schoolNames.getOrDefault(item.getSchoolId(), item.getSchoolId())))
+                .map(item -> toStaffPickerOption(
+                        item,
+                        schoolNames,
+                        assignmentsByProfile.getOrDefault(item.getId(), List.of()),
+                        normalizedSchoolId
+                ))
                 .toList();
     }
 
@@ -347,18 +402,28 @@ public class DirectoryService {
         );
     }
 
-    private StaffProfileResponse toStaffProfileResponse(StaffProfileEntity item, Map<String, String> schoolNames) {
+    private StaffProfileResponse toStaffProfileResponse(
+            StaffProfileEntity item,
+            Map<String, String> schoolNames,
+            List<StaffAssignmentEntity> assignments,
+            String preferredSchoolId
+    ) {
+        var selected = selectAssignment(assignments, preferredSchoolId);
+        var schoolId = selected.map(StaffAssignmentEntity::getSchoolId).orElse(item.getSchoolId());
+        var positionTitle = selected.map(StaffAssignmentEntity::getPositionTitle).orElse(item.getPositionTitle());
+        var workplace = selected.map(StaffAssignmentEntity::getOrganizationName).orElse(item.getWorkplace());
         return new StaffProfileResponse(
                 item.getId(),
                 item.getUsername(),
                 item.getFullName(),
                 item.getEmail(),
-                item.getWorkplace(),
+                workplace,
                 item.getCabinet(),
-                item.getPositionTitle(),
-                item.getSchoolId(),
-                schoolNames.getOrDefault(item.getSchoolId(), item.getSchoolId()),
-                item.getRole().apiValue()
+                positionTitle,
+                schoolId,
+                schoolNames.getOrDefault(schoolId, schoolId),
+                item.getRole().apiValue(),
+                toAssignmentResponses(assignments, schoolNames)
         );
     }
 
@@ -376,16 +441,100 @@ public class DirectoryService {
         );
     }
 
-    private StaffPickerOptionResponse toStaffPickerOption(StaffProfileEntity item, String schoolName) {
+    private StaffPickerOptionResponse toStaffPickerOption(
+            StaffProfileEntity item,
+            Map<String, String> schoolNames,
+            List<StaffAssignmentEntity> assignments,
+            String preferredSchoolId
+    ) {
+        var selected = selectAssignment(assignments, preferredSchoolId);
+        var schoolId = selected.map(StaffAssignmentEntity::getSchoolId).orElse(item.getSchoolId());
+        var positionTitle = selected.map(StaffAssignmentEntity::getPositionTitle).orElse(item.getPositionTitle());
         return new StaffPickerOptionResponse(
                 item.getUsername(),
                 item.getFullName(),
                 item.getEmail(),
-                item.getPositionTitle(),
-                item.getSchoolId(),
-                schoolName,
-                item.getRole().apiValue()
+                positionTitle,
+                schoolId,
+                schoolNames.getOrDefault(schoolId, schoolId),
+                item.getRole().apiValue(),
+                toAssignmentResponses(assignments, schoolNames)
         );
+    }
+
+    private Map<String, List<StaffAssignmentEntity>> getActiveSchoolAssignmentsByProfileId() {
+        return staffAssignmentRepository.findAll().stream()
+                .filter(StaffAssignmentEntity::isActiveSchoolAssignment)
+                .sorted(Comparator
+                        .comparing(StaffAssignmentEntity::getSchoolId)
+                        .thenComparing(
+                                StaffAssignmentEntity::getPositionTitle,
+                                Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)
+                        ))
+                .collect(Collectors.groupingBy(
+                        StaffAssignmentEntity::getStaffProfileId,
+                        LinkedHashMap::new,
+                        Collectors.toList()
+                ));
+    }
+
+    private List<String> schoolIds(
+            StaffProfileEntity profile,
+            Map<String, List<StaffAssignmentEntity>> assignmentsByProfile
+    ) {
+        var assignments = assignmentsByProfile.getOrDefault(profile.getId(), List.of());
+        if (assignments.isEmpty()) {
+            return List.of(profile.getSchoolId());
+        }
+        return assignments.stream()
+                .map(StaffAssignmentEntity::getSchoolId)
+                .distinct()
+                .toList();
+    }
+
+    private boolean hasSchool(
+            StaffProfileEntity profile,
+            String schoolId,
+            Map<String, List<StaffAssignmentEntity>> assignmentsByProfile
+    ) {
+        return schoolIds(profile, assignmentsByProfile).stream()
+                .anyMatch(value -> value.equalsIgnoreCase(schoolId));
+    }
+
+    private Optional<StaffAssignmentEntity> selectAssignment(
+            List<StaffAssignmentEntity> assignments,
+            String preferredSchoolId
+    ) {
+        var preferred = normalized(preferredSchoolId);
+        if (preferred != null) {
+            var matching = assignments.stream()
+                    .filter(assignment -> preferred.equalsIgnoreCase(assignment.getSchoolId()))
+                    .findFirst();
+            if (matching.isPresent()) {
+                return matching;
+            }
+        }
+        return assignments.stream().findFirst();
+    }
+
+    private List<StaffAssignmentResponse> toAssignmentResponses(
+            List<StaffAssignmentEntity> assignments,
+            Map<String, String> schoolNames
+    ) {
+        return assignments.stream()
+                .map(assignment -> new StaffAssignmentResponse(
+                        assignment.getId(),
+                        assignment.getDuOrganizationId(),
+                        assignment.getDepartmentTypeId(),
+                        assignment.getSchoolId(),
+                        schoolNames.getOrDefault(assignment.getSchoolId(), assignment.getOrganizationName()),
+                        assignment.getPositionId(),
+                        assignment.getPositionTitle(),
+                        assignment.getStatusId(),
+                        assignment.getStatusName(),
+                        assignment.isActive()
+                ))
+                .toList();
     }
 
     private Map<String, String> getSchoolNames() {
@@ -438,9 +587,13 @@ public class DirectoryService {
                 .toLowerCase(Locale.ROOT);
     }
 
-    private String searchable(StaffProfileEntity staff) {
+    private String searchable(StaffProfileEntity staff, List<StaffAssignmentEntity> assignments) {
+        var assignmentText = assignments.stream()
+                .map(assignment -> Objects.toString(assignment.getOrganizationName(), "") + " "
+                        + Objects.toString(assignment.getPositionTitle(), ""))
+                .collect(Collectors.joining(" "));
         return (staff.getUsername() + " " + staff.getFullName() + " " + staff.getEmail() + " "
-                + Objects.toString(staff.getPositionTitle(), ""))
+                + Objects.toString(staff.getPositionTitle(), "") + " " + assignmentText)
                 .toLowerCase(Locale.ROOT);
     }
 
@@ -455,15 +608,23 @@ public class DirectoryService {
         return normalized == null ? fallback : normalized;
     }
 
-    private Comparator<StaffProfileEntity> staffPriorityComparator(String prioritizedSchoolId) {
+    private Comparator<StaffProfileEntity> staffPriorityComparator(
+            String prioritizedSchoolId,
+            Map<String, List<StaffAssignmentEntity>> assignmentsByProfile
+    ) {
         return Comparator
-                .comparing((StaffProfileEntity item) -> isOutsidePrioritizedSchool(item, prioritizedSchoolId))
+                .comparing((StaffProfileEntity item) ->
+                        isOutsidePrioritizedSchool(item, prioritizedSchoolId, assignmentsByProfile))
                 .thenComparing(StaffProfileEntity::getFullName, String.CASE_INSENSITIVE_ORDER)
                 .thenComparing(StaffProfileEntity::getUsername, String.CASE_INSENSITIVE_ORDER);
     }
 
-    private boolean isOutsidePrioritizedSchool(StaffProfileEntity item, String prioritizedSchoolId) {
-        return prioritizedSchoolId != null && !item.getSchoolId().equalsIgnoreCase(prioritizedSchoolId);
+    private boolean isOutsidePrioritizedSchool(
+            StaffProfileEntity item,
+            String prioritizedSchoolId,
+            Map<String, List<StaffAssignmentEntity>> assignmentsByProfile
+    ) {
+        return prioritizedSchoolId != null && !hasSchool(item, prioritizedSchoolId, assignmentsByProfile);
     }
 
     private String normalized(String value) {

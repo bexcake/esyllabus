@@ -1,6 +1,7 @@
 package kz.iqadam.esyllabus.web;
 
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import kz.iqadam.esyllabus.security.AuthenticatedUser;
@@ -45,7 +46,8 @@ public class AuthController {
                 null,
                 null,
                 null,
-                null
+                null,
+                List.of()
         );
     }
 

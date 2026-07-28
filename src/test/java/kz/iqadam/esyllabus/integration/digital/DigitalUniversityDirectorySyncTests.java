@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.List;
 import kz.iqadam.esyllabus.directory.model.StaffRole;
 import kz.iqadam.esyllabus.directory.persistence.SchoolRepository;
+import kz.iqadam.esyllabus.directory.persistence.StaffAssignmentRepository;
 import kz.iqadam.esyllabus.directory.persistence.StaffProfileRepository;
 import kz.iqadam.esyllabus.directory.service.DirectoryService;
 import kz.iqadam.esyllabus.integration.digital.persistence.DigitalUniversityCacheEntryRepository;
@@ -43,6 +44,9 @@ class DigitalUniversityDirectorySyncTests {
     private StaffProfileRepository staffProfileRepository;
 
     @Autowired
+    private StaffAssignmentRepository staffAssignmentRepository;
+
+    @Autowired
     private SchoolRepository schoolRepository;
 
     @Autowired
@@ -65,6 +69,7 @@ class DigitalUniversityDirectorySyncTests {
         cacheEntryRepository.deleteAll();
         courseRepository.deleteAll();
         programRepository.deleteAll();
+        staffAssignmentRepository.deleteAll();
         staffProfileRepository.deleteAll();
         schoolRepository.deleteAll();
         bridgeClient.reset();
@@ -165,8 +170,110 @@ class DigitalUniversityDirectorySyncTests {
         var employee = staffProfileRepository.findByDuEmployeeId(1001L).orElseThrow();
         assertThat(employee.isActive()).isTrue();
         assertThat(employee.getDuSyncedAt()).isEqualTo(firstSync);
-        assertThat(cacheEntryRepository.findById("reference-data").orElseThrow().getRefreshedAt())
+        assertThat(cacheEntryRepository.findById("reference-data-v2").orElseThrow().getRefreshedAt())
                 .isEqualTo(firstSync);
+    }
+
+    @Test
+    void synchronizesMultipleAssignmentsAndUsesOnlyActiveSchoolMemberships() {
+        bridgeClient.schools = List.of(
+                bridgeClient.school(7, 1001, "director@astanait.edu.kz"),
+                bridgeClient.school(8, 2001, "second.director@astanait.edu.kz")
+        );
+        bridgeClient.employees = List.of(
+                bridgeClient.employeeWithSharedAssignmentDetails(
+                        1001,
+                        5001,
+                        "director@astanait.edu.kz",
+                        "Director of School",
+                        1,
+                        "Working",
+                        bridgeClient.organizationAssignment(7, 2),
+                        bridgeClient.organizationAssignment(8, 2)
+                ),
+                bridgeClient.employeeWithAssignments(
+                        1002,
+                        5002,
+                        "part.time@astanait.edu.kz",
+                        bridgeClient.assignment(7, 2, "Lecturer", 2, "Dismissed"),
+                        bridgeClient.assignment(8, 2, "Lecturer", 1, "Working")
+                ),
+                bridgeClient.employeeWithAssignments(
+                        1003,
+                        5003,
+                        "dispatcher@astanait.edu.kz",
+                        bridgeClient.assignment(46, 1, "Dispatcher Specialist", 1, "Working")
+                ),
+                bridgeClient.employeeWithAssignments(
+                        1004,
+                        5004,
+                        "library@astanait.edu.kz",
+                        bridgeClient.assignment(47, 1, "Librarian", 1, "Working")
+                ),
+                bridgeClient.employeeWithAssignments(
+                        1005,
+                        5005,
+                        "teacher.ru@astanait.edu.kz",
+                        bridgeClient.assignment(8, 2, "Старший преподаватель", 1, "Работает")
+                ),
+                bridgeClient.employeeWithAssignments(
+                        1006,
+                        5006,
+                        "teacher.kk@astanait.edu.kz",
+                        bridgeClient.assignment(8, 2, "Аға оқытушы", 1, "Жұмыс істейді")
+                )
+        );
+        bridgeClient.disciplines = List.of(
+                bridgeClient.discipline(501, 8, 1002, "Algorithms")
+        );
+
+        cacheService.refreshReferenceData("du-token", Instant.parse("2026-07-24T03:00:00Z"));
+
+        var director = staffProfileRepository.findByDuEmployeeId(1001L).orElseThrow();
+        assertThat(director.getRole()).isEqualTo(StaffRole.SCHOOL_DIRECTOR);
+        assertThat(director.getSchoolId()).isEqualTo("7");
+        assertThat(staffAssignmentRepository.findByDuEmployeeId(1001L))
+                .filteredOn(assignment -> assignment.isActiveSchoolAssignment())
+                .hasSize(2)
+                .allSatisfy(assignment -> {
+                    assertThat(assignment.getPositionTitle()).isEqualTo("Director of School");
+                    assertThat(assignment.getStatusName()).isEqualTo("Working");
+                });
+
+        var partTimeTeacher = staffProfileRepository.findByDuEmployeeId(1002L).orElseThrow();
+        assertThat(partTimeTeacher.isActive()).isTrue();
+        assertThat(partTimeTeacher.getSchoolId()).isEqualTo("8");
+        assertThat(directoryService.getStaff("7", null))
+                .noneMatch(item -> item.id().equals("du-employee-1002"));
+        assertThat(directoryService.getStaff("8", null))
+                .anyMatch(item -> item.id().equals("du-employee-1002")
+                        && item.schoolAssignments().size() == 1);
+
+        assertThat(staffProfileRepository.findByDuEmployeeId(1003L).orElseThrow().isActive()).isFalse();
+        assertThat(staffProfileRepository.findByDuEmployeeId(1004L).orElseThrow().getRole())
+                .isEqualTo(StaffRole.LIBRARIAN);
+        assertThat(staffProfileRepository.findByDuEmployeeId(1004L).orElseThrow().isActive()).isTrue();
+        assertThat(staffProfileRepository.findByDuEmployeeId(1005L).orElseThrow().getRole())
+                .isEqualTo(StaffRole.TEACHER);
+        assertThat(staffProfileRepository.findByDuEmployeeId(1006L).orElseThrow().getRole())
+                .isEqualTo(StaffRole.TEACHER);
+
+        bridgeClient.employees = List.of(
+                bridgeClient.employeeWithAssignments(
+                        1001,
+                        5001,
+                        "director@astanait.edu.kz",
+                        bridgeClient.assignment(7, 2, "Director of School", 1, "Working")
+                )
+        );
+        bridgeClient.disciplines = List.of();
+        cacheService.refreshReferenceData("du-token", Instant.parse("2026-07-25T03:00:00Z"));
+
+        assertThat(staffAssignmentRepository.findById("du-assignment-1001-8").orElseThrow().getDeletedAt())
+                .isNotNull();
+        assertThat(directoryService.getStaffByUsername("director@astanait.edu.kz").schoolAssignments())
+                .extracting(item -> item.schoolId())
+                .containsExactly("7");
     }
 
     @TestConfiguration
@@ -338,6 +445,77 @@ class DigitalUniversityDirectorySyncTests {
             );
             employee.set("status", namedRef(2, "Dismissed"));
             return employee;
+        }
+
+        JsonNode employeeWithAssignments(
+                int employeeId,
+                int userId,
+                String email,
+                JsonNode... assignments
+        ) {
+            var employee = json.objectNode();
+            employee.put("employeeId", employeeId);
+            employee.put("userId", userId);
+            employee.put("email", email);
+            employee.put("firstName", "Employee" + employeeId);
+            employee.put("lastName", "Test");
+            var departments = employee.putArray("departments");
+            for (var assignment : assignments) {
+                departments.add(assignment);
+            }
+            return employee;
+        }
+
+        JsonNode employeeWithSharedAssignmentDetails(
+                int employeeId,
+                int userId,
+                String email,
+                String positionName,
+                int statusId,
+                String statusName,
+                JsonNode... assignments
+        ) {
+            var employee = (com.fasterxml.jackson.databind.node.ObjectNode) employeeWithAssignments(
+                    employeeId,
+                    userId,
+                    email,
+                    assignments
+            );
+            employee.set("position", namedRef(employeeId * 10, positionName));
+            employee.set("status", namedRef(statusId, statusName));
+            return employee;
+        }
+
+        JsonNode organizationAssignment(int organizationId, int departmentTypeId) {
+            var assignment = json.objectNode();
+            assignment.put("id", organizationId);
+            assignment.put("nameEn", departmentTypeId == 2
+                    ? "School " + organizationId
+                    : "Department " + organizationId);
+            var departmentType = assignment.putObject("departmentType");
+            departmentType.put("id", departmentTypeId);
+            departmentType.put("name", departmentTypeId == 2 ? "School" : "Department");
+            return assignment;
+        }
+
+        JsonNode assignment(
+                int organizationId,
+                int departmentTypeId,
+                String positionName,
+                int statusId,
+                String statusName
+        ) {
+            var assignment = (com.fasterxml.jackson.databind.node.ObjectNode) organizationAssignment(
+                    organizationId,
+                    departmentTypeId
+            );
+            var position = assignment.putObject("position");
+            position.put("id", organizationId * 10);
+            position.put("name", positionName);
+            var status = assignment.putObject("status");
+            status.put("id", statusId);
+            status.put("name", statusName);
+            return assignment;
         }
 
         JsonNode discipline(int subjectId, int schoolId, int teacherId, String name) {

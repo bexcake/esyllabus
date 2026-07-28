@@ -4,18 +4,22 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import kz.iqadam.esyllabus.directory.api.StaffAssignmentResponse;
 import kz.iqadam.esyllabus.directory.model.StaffRole;
 import kz.iqadam.esyllabus.directory.persistence.SchoolEntity;
 import kz.iqadam.esyllabus.directory.persistence.SchoolRepository;
+import kz.iqadam.esyllabus.directory.persistence.StaffAssignmentEntity;
+import kz.iqadam.esyllabus.directory.persistence.StaffAssignmentRepository;
 import kz.iqadam.esyllabus.directory.persistence.StaffProfileEntity;
 import kz.iqadam.esyllabus.directory.persistence.StaffProfileRepository;
-import kz.iqadam.esyllabus.integration.digital.DigitalUniversityBridgeClient;
 import kz.iqadam.esyllabus.integration.digital.DigitalUniversityProperties;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.stereotype.Service;
@@ -28,27 +32,31 @@ public class DigitalUniversityUserProvisioningService {
             "librarian", "library", "библиотек", "кітапхан"
     );
     private static final Set<String> TEACHER_MARKERS = Set.of(
-            "teacher", "lecturer", "professor", "instructor", "tutor",
-            "преподав", "лектор", "профессор", "доцент", "тьютор",
+            "teacher", "lecturer", "professor", "instructor", "tutor", "teaching assistant",
+            "преподав", "лектор", "профессор", "доцент", "тьютор", "ассистент",
             "оқытушы", "дәріскер"
     );
+    private static final Set<String> DISMISSED_STATUS_MARKERS = Set.of(
+            "dismissed", "terminated", "fired", "\u0443\u0432\u043e\u043b\u0435\u043d",
+            "\u0436\u04b1\u043c\u044b\u0441\u0442\u0430\u043d \u0431\u043e\u0441\u0430\u0442"
+    );
 
-    private final DigitalUniversityBridgeClient digitalUniversityBridgeClient;
     private final DigitalUniversityProperties properties;
     private final StaffProfileRepository staffProfileRepository;
+    private final StaffAssignmentRepository staffAssignmentRepository;
     private final SchoolRepository schoolRepository;
     private final ObjectMapper objectMapper;
 
     public DigitalUniversityUserProvisioningService(
-            DigitalUniversityBridgeClient digitalUniversityBridgeClient,
             DigitalUniversityProperties properties,
             StaffProfileRepository staffProfileRepository,
+            StaffAssignmentRepository staffAssignmentRepository,
             SchoolRepository schoolRepository,
             ObjectMapper objectMapper
     ) {
-        this.digitalUniversityBridgeClient = digitalUniversityBridgeClient;
         this.properties = properties;
         this.staffProfileRepository = staffProfileRepository;
+        this.staffAssignmentRepository = staffAssignmentRepository;
         this.schoolRepository = schoolRepository;
         this.objectMapper = objectMapper;
     }
@@ -69,7 +77,8 @@ public class DigitalUniversityUserProvisioningService {
                     null,
                     null,
                     null,
-                    objectMapper.createObjectNode()
+                    objectMapper.createObjectNode(),
+                    List.of()
             );
         }
 
@@ -102,7 +111,8 @@ public class DigitalUniversityUserProvisioningService {
                 null,
                 null,
                 null,
-                objectMapper.createObjectNode()
+                objectMapper.createObjectNode(),
+                List.of()
         );
     }
 
@@ -133,25 +143,34 @@ public class DigitalUniversityUserProvisioningService {
             entity.setId("du-employee-" + employeeId);
         }
 
-        var schoolId = schoolId(employee);
-        ensureSchool(employee.path("school"), schoolId);
+        var assignments = assignmentSnapshots(employee, employeeId);
+        assignments.stream()
+                .filter(AssignmentSnapshot::schoolAssignment)
+                .forEach(assignment -> ensureSchool(assignment.raw(), assignment.schoolId()));
+        var role = resolveRole(employeeId, username, assignments, teachingEmployeeIds);
+        var primaryAssignment = primaryAssignment(employeeId, username, assignments);
+        var schoolId = primaryAssignment
+                .map(AssignmentSnapshot::schoolId)
+                .orElse("du-school-unknown");
 
         entity.setUsername(username);
         entity.setFullName(fullName(employee, username));
         entity.setEmail(email == null ? username : email);
-        entity.setWorkplace(firstNonBlank(namedRef(employee.path("department")), namedRef(employee.path("school"))));
+        entity.setWorkplace(primaryAssignment.map(AssignmentSnapshot::organizationName).orElse(null));
         entity.setCabinet(entity.getCabinet());
-        entity.setPositionTitle(namedRef(employee.path("position")));
+        entity.setPositionTitle(primaryAssignment.map(AssignmentSnapshot::positionTitle).orElse(null));
         entity.setSchoolId(schoolId);
-        entity.setRole(resolveRole(employee, bearerToken, username, teachingEmployeeIds));
+        entity.setRole(role);
         entity.setDuEmployeeId(employeeId);
         entity.setDuUserId(userId);
         entity.setDuRawJson(writeJson(employee));
         entity.setDuSyncedAt(syncedAt);
         entity.setDuCacheExpiresAt(cacheExpiresAt);
         entity.setDuDeletedAt(null);
-        entity.setDuEmploymentActive(isEmploymentActive(employee.path("status")));
-        return staffProfileRepository.save(entity);
+        entity.setDuEmploymentActive(isEligibleForEsyllabus(role, assignments));
+        var saved = staffProfileRepository.save(entity);
+        synchronizeAssignments(saved, assignments, syncedAt);
+        return saved;
     }
 
     public AuthenticatedUser toAuthenticatedUser(StaffProfileEntity profile, JsonNode employee) {
@@ -165,9 +184,11 @@ public class DigitalUniversityUserProvisioningService {
                 profile.getSchoolId(),
                 schoolRepository.findById(profile.getSchoolId()).map(SchoolEntity::getName).orElse(profile.getSchoolId()),
                 profile.getPositionTitle(),
-                namedRef(employee.path("status")),
+                primaryAssignment(profile).map(StaffAssignmentEntity::getStatusName)
+                        .orElseGet(() -> namedRef(employee.path("status"))),
                 profile.getDuSyncedAt(),
-                employee
+                employee,
+                getSchoolAssignmentResponses(profile.getId())
         );
     }
 
@@ -185,59 +206,234 @@ public class DigitalUniversityUserProvisioningService {
                 .toList();
     }
 
+    @Transactional
+    public void markEmployeeDeleted(StaffProfileEntity employee, Instant deletedAt) {
+        employee.setDuDeletedAt(deletedAt);
+        staffAssignmentRepository.findByStaffProfileIdOrderBySchoolIdAscPositionTitleAsc(employee.getId())
+                .stream()
+                .filter(assignment -> assignment.getDeletedAt() == null)
+                .forEach(assignment -> assignment.setDeletedAt(deletedAt));
+    }
+
+    @Transactional(readOnly = true)
+    public List<StaffAssignmentResponse> getSchoolAssignmentResponses(String staffProfileId) {
+        return staffAssignmentRepository.findByStaffProfileIdOrderBySchoolIdAscPositionTitleAsc(staffProfileId)
+                .stream()
+                .filter(StaffAssignmentEntity::isActiveSchoolAssignment)
+                .map(this::toAssignmentResponse)
+                .toList();
+    }
+
     private StaffRole resolveRole(
-            JsonNode employee,
-            String bearerToken,
+            Long employeeId,
             String username,
+            List<AssignmentSnapshot> assignments,
             Set<Long> teachingEmployeeIds
     ) {
-        var employeeId = employeeId(employee);
-        var schoolId = schoolId(employee);
-        if (employeeId != null && isSchoolHead(employeeId, schoolId, username, bearerToken)) {
+        var activeSchoolAssignments = assignments.stream()
+                .filter(AssignmentSnapshot::activeSchoolAssignment)
+                .toList();
+        if (isSchoolHead(employeeId, username, activeSchoolAssignments)) {
             return StaffRole.SCHOOL_DIRECTOR;
         }
 
-        var position = searchableNamedRef(employee.path("position"));
-        if (containsAny(position, LIBRARIAN_MARKERS)) {
+        var activePositions = assignments.stream()
+                .filter(AssignmentSnapshot::employmentActive)
+                .map(AssignmentSnapshot::searchablePosition)
+                .toList();
+        if (activePositions.stream()
+                .anyMatch(position -> containsAny(position, LIBRARIAN_MARKERS))) {
             return StaffRole.LIBRARIAN;
         }
-        if ((employeeId != null && teachingEmployeeIds.contains(employeeId))
-                || containsAny(position, TEACHER_MARKERS)) {
+        if ((!activeSchoolAssignments.isEmpty() && teachingEmployeeIds.contains(employeeId))
+                || activeSchoolAssignments.stream()
+                .map(AssignmentSnapshot::searchablePosition)
+                .anyMatch(position -> containsAny(position, TEACHER_MARKERS))) {
             return StaffRole.TEACHER;
         }
         return StaffRole.EMPLOYEE;
     }
 
-    private boolean isSchoolHead(Long employeeId, String schoolId, String username, String bearerToken) {
-        var school = schoolRepository.findById(schoolId);
-        if (school.isPresent() && school.get().getDirectorUsername() != null) {
-            if (employeeId.equals(school.get().getDuHeadEmployeeId())) {
-                return true;
+    private boolean isSchoolHead(
+            Long employeeId,
+            String username,
+            List<AssignmentSnapshot> activeSchoolAssignments
+    ) {
+        return activeSchoolAssignments.stream()
+                .map(AssignmentSnapshot::schoolId)
+                .map(schoolRepository::findById)
+                .flatMap(Optional::stream)
+                .anyMatch(school -> employeeId.equals(school.getDuHeadEmployeeId())
+                        || username.equalsIgnoreCase(school.getDirectorUsername())
+                        || ("du-employee-" + employeeId).equalsIgnoreCase(school.getDirectorUsername()));
+    }
+
+    private List<AssignmentSnapshot> assignmentSnapshots(JsonNode employee, Long employeeId) {
+        var result = new ArrayList<AssignmentSnapshot>();
+        var departments = employee.path("departments");
+        if (departments.isArray()) {
+            for (var assignment : departments) {
+                result.add(toAssignmentSnapshot(employee, employeeId, assignment, null));
             }
-            var directorUsername = school.get().getDirectorUsername();
-            if (directorUsername.equalsIgnoreCase(username)
-                    || directorUsername.equalsIgnoreCase("du-employee-" + employeeId)) {
-                return true;
-            }
-            if (!directorUsername.startsWith("du-school-")) {
-                return false;
-            }
+            return List.copyOf(result);
         }
 
-        var numericSchoolId = integerValue(schoolId);
-        if (numericSchoolId == null) {
-            return false;
+        var school = employee.path("school");
+        var schoolId = longValue(school.path("id"));
+        if (schoolId != null) {
+            result.add(toAssignmentSnapshot(employee, employeeId, school, 2L));
+            return List.copyOf(result);
         }
-        var response = digitalUniversityBridgeClient.getSchools(numericSchoolId, bearerToken);
-        var schoolItems = items(response);
-        for (var item : schoolItems) {
-            upsertSchool(item);
-            var headEmployeeId = longValue(item.path("schoolHead").path("employeeId"));
-            if (employeeId.equals(headEmployeeId)) {
-                return true;
-            }
+
+        var department = employee.path("department");
+        if (longValue(department.path("id")) != null) {
+            result.add(toAssignmentSnapshot(employee, employeeId, department, 1L));
         }
-        return false;
+        return List.copyOf(result);
+    }
+
+    private AssignmentSnapshot toAssignmentSnapshot(
+            JsonNode employee,
+            Long employeeId,
+            JsonNode assignment,
+            Long fallbackDepartmentTypeId
+    ) {
+        var organizationId = longValue(assignment.path("id"));
+        if (organizationId == null) {
+            throw new IllegalStateException(
+                    "Digital University employee " + employeeId + " assignment id is missing"
+            );
+        }
+        var departmentTypeId = firstLong(
+                assignment.path("departmentType").path("id"),
+                assignment.path("departmentTypeId")
+        );
+        if (departmentTypeId == null) {
+            departmentTypeId = fallbackDepartmentTypeId;
+        }
+        if (departmentTypeId == null && schoolRepository.existsById(String.valueOf(organizationId))) {
+            departmentTypeId = 2L;
+        }
+
+        var position = assignment.hasNonNull("position")
+                ? assignment.path("position")
+                : employee.path("position");
+        var status = assignment.hasNonNull("status")
+                ? assignment.path("status")
+                : employee.path("status");
+        var schoolId = Long.valueOf(2L).equals(departmentTypeId)
+                ? String.valueOf(organizationId)
+                : null;
+        return new AssignmentSnapshot(
+                "du-assignment-" + employeeId + "-" + organizationId,
+                organizationId,
+                departmentTypeId,
+                schoolId,
+                namedRef(assignment),
+                longValue(position.path("id")),
+                namedRef(position),
+                searchableNamedRef(position),
+                longValue(status.path("id")),
+                namedRef(status),
+                isAssignmentEmploymentActive(status),
+                assignment.deepCopy()
+        );
+    }
+
+    private void synchronizeAssignments(
+            StaffProfileEntity profile,
+            List<AssignmentSnapshot> snapshots,
+            Instant syncedAt
+    ) {
+        var seenIds = new LinkedHashSet<String>();
+        for (var snapshot : snapshots) {
+            seenIds.add(snapshot.id());
+            var entity = staffAssignmentRepository.findById(snapshot.id())
+                    .orElseGet(StaffAssignmentEntity::new);
+            entity.setId(snapshot.id());
+            entity.setStaffProfileId(profile.getId());
+            entity.setDuEmployeeId(profile.getDuEmployeeId());
+            entity.setDuOrganizationId(snapshot.organizationId());
+            entity.setDepartmentTypeId(snapshot.departmentTypeId());
+            entity.setSchoolId(snapshot.schoolId());
+            entity.setOrganizationName(snapshot.organizationName());
+            entity.setPositionId(snapshot.positionId());
+            entity.setPositionTitle(snapshot.positionTitle());
+            entity.setStatusId(snapshot.statusId());
+            entity.setStatusName(snapshot.statusName());
+            entity.setEmploymentActive(snapshot.employmentActive());
+            entity.setRawJson(writeJson(snapshot.raw()));
+            entity.setSyncedAt(syncedAt);
+            entity.setDeletedAt(null);
+            staffAssignmentRepository.save(entity);
+        }
+
+        staffAssignmentRepository.findByStaffProfileIdOrderBySchoolIdAscPositionTitleAsc(profile.getId())
+                .stream()
+                .filter(assignment -> !seenIds.contains(assignment.getId()))
+                .filter(assignment -> assignment.getDeletedAt() == null)
+                .forEach(assignment -> assignment.setDeletedAt(syncedAt));
+    }
+
+    private boolean isEligibleForEsyllabus(StaffRole role, List<AssignmentSnapshot> assignments) {
+        var hasActiveSchool = assignments.stream().anyMatch(AssignmentSnapshot::activeSchoolAssignment);
+        var hasActiveLibraryAssignment = role == StaffRole.LIBRARIAN
+                && assignments.stream().anyMatch(AssignmentSnapshot::employmentActive);
+        return hasActiveSchool || hasActiveLibraryAssignment;
+    }
+
+    private Optional<AssignmentSnapshot> primaryAssignment(
+            Long employeeId,
+            String username,
+            List<AssignmentSnapshot> assignments
+    ) {
+        var comparator = Comparator
+                .comparing((AssignmentSnapshot assignment) ->
+                        !isSchoolHead(employeeId, username, List.of(assignment)))
+                .thenComparing(assignment -> Objects.toString(assignment.schoolId(), ""))
+                .thenComparing(AssignmentSnapshot::organizationId);
+        var primarySchool = assignments.stream()
+                .filter(AssignmentSnapshot::activeSchoolAssignment)
+                .sorted(comparator)
+                .findFirst();
+        return primarySchool.or(() -> assignments.stream()
+                .filter(AssignmentSnapshot::employmentActive)
+                .sorted(Comparator.comparing(AssignmentSnapshot::organizationId))
+                .findFirst());
+    }
+
+    private Optional<StaffAssignmentEntity> primaryAssignment(StaffProfileEntity profile) {
+        var assignments = staffAssignmentRepository
+                .findByStaffProfileIdOrderBySchoolIdAscPositionTitleAsc(profile.getId());
+        var matchingPrimarySchool = assignments.stream()
+                .filter(StaffAssignmentEntity::isActiveSchoolAssignment)
+                .filter(assignment -> profile.getSchoolId().equals(assignment.getSchoolId()))
+                .findFirst();
+        if (matchingPrimarySchool.isPresent()) {
+            return matchingPrimarySchool;
+        }
+        return assignments.stream()
+                .filter(StaffAssignmentEntity::isActiveSchoolAssignment)
+                .findFirst()
+                .or(() -> assignments.stream().filter(StaffAssignmentEntity::isActive).findFirst());
+    }
+
+    private StaffAssignmentResponse toAssignmentResponse(StaffAssignmentEntity assignment) {
+        var schoolName = schoolRepository.findById(assignment.getSchoolId())
+                .map(SchoolEntity::getName)
+                .orElse(assignment.getOrganizationName());
+        return new StaffAssignmentResponse(
+                assignment.getId(),
+                assignment.getDuOrganizationId(),
+                assignment.getDepartmentTypeId(),
+                assignment.getSchoolId(),
+                schoolName,
+                assignment.getPositionId(),
+                assignment.getPositionTitle(),
+                assignment.getStatusId(),
+                assignment.getStatusName(),
+                assignment.isActive()
+        );
     }
 
     public void upsertSchool(JsonNode item) {
@@ -287,24 +483,6 @@ public class DigitalUniversityUserProvisioningService {
         schoolRepository.save(entity);
     }
 
-    private List<JsonNode> items(JsonNode response) {
-        if (response == null || response.isNull() || response.isMissingNode()) {
-            return List.of();
-        }
-        var array = response.path("items");
-        if (!array.isArray()) {
-            array = response.path("data");
-        }
-        if (!array.isArray() && response.isArray()) {
-            array = response;
-        }
-        var result = new java.util.ArrayList<JsonNode>();
-        if (array.isArray()) {
-            array.forEach(result::add);
-        }
-        return result;
-    }
-
     private String appRole(StaffRole role) {
         return switch (role) {
             case SCHOOL_DIRECTOR -> "DIRECTOR";
@@ -312,11 +490,6 @@ public class DigitalUniversityUserProvisioningService {
             case LECTURER, TEACHER -> "TEACHER";
             case EMPLOYEE -> "EMPLOYEE";
         };
-    }
-
-    private String schoolId(JsonNode employee) {
-        var schoolId = longValue(employee.path("school").path("id"));
-        return schoolId == null ? "du-school-unknown" : String.valueOf(schoolId);
     }
 
     private String fullName(JsonNode employee, String fallback) {
@@ -402,18 +575,6 @@ public class DigitalUniversityUserProvisioningService {
         }
     }
 
-    private Integer integerValue(String value) {
-        var normalized = normalized(value);
-        if (normalized == null) {
-            return null;
-        }
-        try {
-            return Integer.parseInt(normalized);
-        } catch (NumberFormatException ignored) {
-            return null;
-        }
-    }
-
     private String namedRef(JsonNode node) {
         if (node == null || node.isMissingNode() || node.isNull()) {
             return null;
@@ -441,23 +602,16 @@ public class DigitalUniversityUserProvisioningService {
         )).toLowerCase(Locale.ROOT);
     }
 
-    private boolean isEmploymentActive(JsonNode status) {
-        var statusId = longValue(status.path("id"));
-        if (Long.valueOf(2L).equals(statusId)) {
-            return false;
-        }
-        var value = searchableNamedRef(status);
-        return !containsAny(value, Set.of(
-                "dismissed", "terminated", "fired", "уволен", "жұмыстан босат"
-        ));
-    }
-
     private boolean containsAny(String value, Set<String> markers) {
         return markers.stream().anyMatch(value::contains);
     }
 
-    private String searchable(String value) {
-        return Objects.toString(value, "").toLowerCase(Locale.ROOT);
+    private boolean isAssignmentEmploymentActive(JsonNode status) {
+        var statusId = longValue(status.path("id"));
+        if (Long.valueOf(2L).equals(statusId)) {
+            return false;
+        }
+        return !containsAny(searchableNamedRef(status), DISMISSED_STATUS_MARKERS);
     }
 
     private String defaulted(String value, String fallback) {
@@ -481,5 +635,28 @@ public class DigitalUniversityUserProvisioningService {
         }
         var result = value.trim();
         return result.isBlank() ? null : result;
+    }
+
+    private record AssignmentSnapshot(
+            String id,
+            Long organizationId,
+            Long departmentTypeId,
+            String schoolId,
+            String organizationName,
+            Long positionId,
+            String positionTitle,
+            String searchablePosition,
+            Long statusId,
+            String statusName,
+            boolean employmentActive,
+            JsonNode raw
+    ) {
+        private boolean schoolAssignment() {
+            return Long.valueOf(2L).equals(departmentTypeId) && schoolId != null;
+        }
+
+        private boolean activeSchoolAssignment() {
+            return employmentActive && schoolAssignment();
+        }
     }
 }

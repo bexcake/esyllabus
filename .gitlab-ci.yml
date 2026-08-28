@@ -130,7 +130,7 @@ deploy_prod:
         for path in \
           /api/courses \
           /api/my-syllabi \
-          /api/review/queue \
+          /api/syllabi/review-queue \
           /api/library/book-tags \
           '/api/library/books?query=' \
           /api/library/requests; do

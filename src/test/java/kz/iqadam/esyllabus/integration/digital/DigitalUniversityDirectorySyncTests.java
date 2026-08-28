@@ -199,6 +199,33 @@ class DigitalUniversityDirectorySyncTests {
     }
 
     @Test
+    void persistsLongDigitalUniversityCourseMetadata() {
+        var degreeLevel = "Bachelor of Engineering and Technology academic qualification";
+        var academicYear = "2026-2027 extended academic year description";
+        var language = "English, Kazakh and Russian multilingual instruction";
+        var discipline = (com.fasterxml.jackson.databind.node.ObjectNode) bridgeClient.discipline(
+                601,
+                7,
+                1001,
+                "Distributed Systems"
+        );
+        discipline.set("degree", bridgeClient.namedRef(1, degreeLevel));
+        discipline.set("studyYears", JsonNodeFactory.instance.arrayNode().add(academicYear));
+        discipline.putObject("languageName").put("en", language);
+        bridgeClient.schools = List.of(bridgeClient.school(7, 1001, "director@astanait.edu.kz"));
+        bridgeClient.disciplines = List.of(discipline);
+
+        cacheService.refreshReferenceData("du-token", Instant.parse("2026-08-28T03:00:00Z"));
+
+        assertThat(courseRepository.findById("du-subject-601").orElseThrow())
+                .satisfies(course -> {
+                    assertThat(course.getDegreeLevel()).isEqualTo(degreeLevel);
+                    assertThat(course.getAcademicYear()).isEqualTo(academicYear);
+                    assertThat(course.getLanguageOfInstruction()).isEqualTo(language);
+                });
+    }
+
+    @Test
     void synchronizesCurrentEmployeeJobInfoShape() {
         bridgeClient.schools = List.of(bridgeClient.school(7, 1001, "director@astanait.edu.kz"));
         bridgeClient.employees = List.of(bridgeClient.employeeWithJobInfo(

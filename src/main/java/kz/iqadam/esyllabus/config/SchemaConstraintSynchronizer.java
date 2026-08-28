@@ -23,6 +23,7 @@ public class SchemaConstraintSynchronizer {
             var jdbcTemplate = new JdbcTemplate(dataSource);
             synchronizeSyllabiStatusConstraint(jdbcTemplate);
             synchronizeStaffRoleConstraint(jdbcTemplate);
+            synchronizeCourseMetadataColumns(jdbcTemplate);
         };
     }
 
@@ -60,5 +61,25 @@ public class SchemaConstraintSynchronizer {
         } catch (Exception exception) {
             log.warn("Unable to synchronize staff_profiles_role_check: {}", exception.getMessage());
         }
+    }
+
+    private void synchronizeCourseMetadataColumns(JdbcTemplate jdbcTemplate) {
+        var columns = new String[]{
+                "degree_level",
+                "academic_year",
+                "trimester",
+                "language_of_instruction"
+        };
+
+        for (var column : columns) {
+            try {
+                jdbcTemplate.execute(
+                        "alter table courses alter column " + column + " type varchar(255)"
+                );
+            } catch (Exception exception) {
+                log.warn("Unable to expand courses.{}: {}", column, exception.getMessage());
+            }
+        }
+        log.info("Synchronized course metadata column lengths");
     }
 }

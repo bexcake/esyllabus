@@ -26,16 +26,16 @@ public class CourseEntity {
     @Column(length = 128)
     private String schoolId;
 
-    @Column(nullable = false, length = 32)
+    @Column(nullable = false, length = 255)
     private String degreeLevel;
 
-    @Column(nullable = false, length = 32)
+    @Column(nullable = false, length = 255)
     private String academicYear;
 
-    @Column(nullable = false, length = 32)
+    @Column(nullable = false, length = 255)
     private String trimester;
 
-    @Column(nullable = false, length = 32)
+    @Column(nullable = false, length = 255)
     private String languageOfInstruction;
 
     @Column(nullable = false)

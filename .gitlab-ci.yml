@@ -30,6 +30,36 @@ deploy_prod:
 
     - docker compose -f docker-compose.prod.yml --env-file .env up -d --build
 
+    - |
+      APP_BINDING="$(docker compose -f docker-compose.prod.yml --env-file .env port app 8080 | head -n 1)"
+      APP_PORT="${APP_BINDING##*:}"
+      APP_HEALTH_URL="http://127.0.0.1:${APP_PORT}/actuator/health"
+      APP_HEALTHY=false
+
+      echo "Waiting for esyllabus health endpoint at ${APP_HEALTH_URL}..."
+      for attempt in $(seq 1 36); do
+        if curl --fail --silent --show-error --max-time 5 "${APP_HEALTH_URL}" > /tmp/esyllabus-health.json; then
+          APP_HEALTHY=true
+          break
+        fi
+
+        if ! docker inspect --format '{{.State.Running}}' esyllabus-app | grep --quiet '^true$'; then
+          echo "Esyllabus container stopped during startup."
+          break
+        fi
+
+        sleep 5
+      done
+
+      if [ "${APP_HEALTHY}" != "true" ]; then
+        echo "Esyllabus did not become healthy."
+        docker compose -f docker-compose.prod.yml --env-file .env ps
+        docker compose -f docker-compose.prod.yml --env-file .env logs --tail=200 app
+        exit 1
+      fi
+
+      cat /tmp/esyllabus-health.json
+
     - docker image prune -f
 
-    - docker ps
+    - docker compose -f docker-compose.prod.yml --env-file .env ps

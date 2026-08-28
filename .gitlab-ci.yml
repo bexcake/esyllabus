@@ -131,6 +131,7 @@ deploy_prod:
           /api/courses \
           /api/my-syllabi \
           /api/syllabi/review-queue \
+          /api/library/catalog-status \
           /api/library/book-tags \
           '/api/library/books?query=' \
           /api/library/requests; do

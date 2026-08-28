@@ -190,6 +190,7 @@ class ApplicationWorkflowIntegrationTests {
                 Map.entry("/api/library/disciplines", List.of("get")),
                 Map.entry("/api/library/book-tags", List.of("get")),
                 Map.entry("/api/library/books", List.of("get")),
+                Map.entry("/api/library/catalog-status", List.of("get")),
                 Map.entry("/api/library/megapro/sync", List.of("post")),
                 Map.entry("/api/syllabi", List.of("post")),
                 Map.entry("/api/syllabi/{syllabusId}", List.of("get", "put")),
@@ -525,6 +526,12 @@ class ApplicationWorkflowIntegrationTests {
                 .andExpect(jsonPath("$[0].courseId").exists());
 
         mockMvc.perform(get("/api/library/books")
+                        .param("query", "")
+                        .with(duUser("teacher", "Aigerim Sadykova", "teacher")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].title").exists());
+
+        mockMvc.perform(get("/api/library/books")
                         .param("query", "macro")
                         .with(duUser("teacher", "Aigerim Sadykova", "teacher")))
                 .andExpect(status().isOk())
@@ -549,6 +556,13 @@ class ApplicationWorkflowIntegrationTests {
                 .andExpect(jsonPath("$[0].value").exists())
                 .andExpect(jsonPath("$[0].label").exists())
                 .andExpect(jsonPath("$[0].booksCount").isNumber());
+
+        mockMvc.perform(get("/api/library/catalog-status")
+                        .with(duUser("teacher", "Aigerim Sadykova", "teacher")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("READY"))
+                .andExpect(jsonPath("$.booksCached").isNumber())
+                .andExpect(jsonPath("$.lastSyncedAt").exists());
 
         mockMvc.perform(get("/api/library/book-tags")
                         .param("search", "policy")

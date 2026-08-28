@@ -139,7 +139,9 @@ MegaPro используется как источник книг/ресурсо
 
 | Endpoint | Назначение |
 | --- | --- |
+| `GET /api/library/books?limit=20` | Первые записи локального MegaPro cache. |
 | `GET /api/library/books?query=<text>&limit=20` | Поиск книг в локальном MegaPro cache. |
+| `GET /api/library/catalog-status` | Состояние интеграции, размер cache и дата последнего sync. |
 | `GET /api/library/book-tags?search=<text>` | Список тегов книг. |
 | `GET /api/library/disciplines?search=<text>` | Дисциплины с количеством синхронизированных книг. |
 | `POST /api/library/megapro/sync` | Ручной запуск sync пользователем с правами. |
@@ -158,7 +160,11 @@ sequenceDiagram
     BE->>DB: read courses/discipline tags
     BE->>MP: search resources by discipline query
     MP-->>BE: books/resources
-    BE->>DB: upsert megapro_cache
+    alt valid non-empty response
+        BE->>DB: replace course records in megapro_cache
+    else empty response or upstream error
+        BE->>DB: preserve existing course records
+    end
     FE->>BE: GET /api/library/books?query=...
     BE->>DB: search local cache
     BE-->>FE: books
@@ -186,4 +192,4 @@ sequenceDiagram
 | `/api/me` возвращает fallback без school | Пользователь еще не синхронизирован из DU. | Дождаться background sync, проверить логи DU sync. |
 | DU sync не стартует после рестарта | Еще не было валидного пользовательского токена. | Выполнить любой защищенный запрос с DU JWT. |
 | `429 Too Many Requests` от DU | Частые запросы к DU. | Проверить cooldown и cron; обычные API не должны напрямую дергать DU. |
-| Пустой список книг | MegaPro выключен или cache пустой. | `megapro.enabled`, `POST /api/library/megapro/sync`, таблица `megapro_cache`. |
+| Пустой список книг | MegaPro выключен, не настроен или cache пустой. | `GET /api/library/catalog-status`, `MEGAPRO_*`, `POST /api/library/megapro/sync`, таблица `megapro_cache`. |

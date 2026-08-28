@@ -31,7 +31,7 @@ public class LibraryController {
 
     @GetMapping("/books")
     public List<LibraryBookResponse> searchBooks(
-            @RequestParam String query,
+            @RequestParam(required = false, defaultValue = "") String query,
             @RequestParam(defaultValue = "20") int limit
     ) {
         return libraryService.searchBooks(query, limit).stream()
@@ -47,6 +47,11 @@ public class LibraryController {
                         book.syncedAt()
                 ))
                 .toList();
+    }
+
+    @GetMapping("/catalog-status")
+    public LibraryService.MegaProCatalogStatus getCatalogStatus() {
+        return libraryService.getCatalogStatus();
     }
 
     @GetMapping("/disciplines")

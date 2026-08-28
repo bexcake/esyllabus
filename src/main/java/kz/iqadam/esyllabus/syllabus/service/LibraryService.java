@@ -8,6 +8,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import kz.iqadam.esyllabus.integration.megapro.MegaProClient;
+import kz.iqadam.esyllabus.integration.megapro.MegaProBook;
 import kz.iqadam.esyllabus.integration.megapro.MegaProProperties;
 import kz.iqadam.esyllabus.integration.megapro.MegaProResourceCacheEntity;
 import kz.iqadam.esyllabus.integration.megapro.MegaProResourceCacheRepository;
@@ -16,6 +17,8 @@ import kz.iqadam.esyllabus.security.CurrentUser;
 import kz.iqadam.esyllabus.syllabus.api.DisciplineCatalogItemResponse;
 import kz.iqadam.esyllabus.syllabus.api.LibraryBookTagResponse;
 import kz.iqadam.esyllabus.syllabus.persistence.CourseRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +27,8 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 @Transactional
 public class LibraryService {
+
+    private static final Logger log = LoggerFactory.getLogger(LibraryService.class);
 
     private final MegaProClient megaProClient;
     private final MegaProProperties megaProProperties;
@@ -48,29 +53,16 @@ public class LibraryService {
     @Transactional(readOnly = true)
     public List<BookSearchResult> searchBooks(String query, int limit) {
         var normalizedQuery = normalized(query);
-        if (normalizedQuery == null) {
-            return List.of();
-        }
-
         int normalizedLimit = Math.max(1, Math.min(limit, 100));
         var cached = megaProResourceCacheRepository.findAll().stream()
-                .filter(item -> matchesQuery(item, normalizedQuery))
-                .sorted(Comparator.comparing(MegaProResourceCacheEntity::getSyncedAt).reversed())
+                .filter(item -> normalizedQuery == null || matchesQuery(item, normalizedQuery))
+                .sorted(Comparator.comparing(MegaProResourceCacheEntity::getSyncedAt).reversed()
+                        .thenComparing(MegaProResourceCacheEntity::getTitle, String.CASE_INSENSITIVE_ORDER))
                 .limit(normalizedLimit)
-                .map(item -> new BookSearchResult(
-                        item.getExternalId(),
-                        item.getTitle(),
-                        item.getAuthor(),
-                        item.getPublicationYear(),
-                        item.getUrl(),
-                        item.getType(),
-                        item.getDiscipline(),
-                        CourseMetadataSupport.parseCsv(item.getDisciplineTagsCsv()),
-                        item.getSyncedAt()
-                ))
+                .map(this::toBookSearchResult)
                 .toList();
 
-        if (!cached.isEmpty()) {
+        if (!cached.isEmpty() || normalizedQuery == null || !megaProProperties.enabled()) {
             return cached;
         }
 
@@ -87,6 +79,49 @@ public class LibraryService {
                         null
                 ))
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public MegaProCatalogStatus getCatalogStatus() {
+        var cachedBooks = megaProResourceCacheRepository.findAll();
+        long activeDisciplines = courseRepository.findAll().stream()
+                .filter(course -> course.isActive())
+                .count();
+        long disciplinesWithBooks = cachedBooks.stream()
+                .map(MegaProResourceCacheEntity::getCourseId)
+                .distinct()
+                .count();
+        var lastSyncedAt = cachedBooks.stream()
+                .map(MegaProResourceCacheEntity::getSyncedAt)
+                .max(Comparator.naturalOrder())
+                .orElse(null);
+
+        String state;
+        String message;
+        if (!cachedBooks.isEmpty()) {
+            state = "READY";
+            message = "MegaPro catalog is available from the local database";
+        } else if (!megaProProperties.enabled()) {
+            state = "NOT_CONFIGURED";
+            message = "MegaPro integration is disabled and the local catalog is empty";
+        } else if (!megaProProperties.syncEnabled()) {
+            state = "SYNC_DISABLED";
+            message = "MegaPro synchronization is disabled and the local catalog is empty";
+        } else {
+            state = "EMPTY";
+            message = "MegaPro is enabled, but no books have been synchronized yet";
+        }
+
+        return new MegaProCatalogStatus(
+                state,
+                megaProProperties.enabled(),
+                megaProProperties.syncEnabled(),
+                cachedBooks.size(),
+                disciplinesWithBooks,
+                activeDisciplines,
+                lastSyncedAt,
+                message
+        );
     }
 
     @Transactional(readOnly = true)
@@ -154,12 +189,15 @@ public class LibraryService {
 
     public MegaProSyncReport synchronizeAllCoursesFromMegaPro() {
         if (!megaProProperties.enabled()) {
-            return new MegaProSyncReport(0, 0, Instant.now(), "Megapro integration is disabled");
+            return syncReport(0, 0, 0, 0, "MegaPro integration is disabled; existing catalog was preserved");
         }
         if (!megaProProperties.syncEnabled()) {
-            return new MegaProSyncReport(0, 0, Instant.now(), "Megapro synchronization is disabled");
+            return syncReport(0, 0, 0, 0, "MegaPro synchronization is disabled; existing catalog was preserved");
         }
 
+        int disciplinesSynchronized = 0;
+        int disciplinesPreserved = 0;
+        int disciplinesFailed = 0;
         int booksCached = 0;
         var syncedAt = Instant.now();
         var courses = courseRepository.findAll().stream()
@@ -168,8 +206,27 @@ public class LibraryService {
         int limit = Math.max(1, Math.min(megaProProperties.syncLimitPerCourse(), 20));
 
         for (var course : courses) {
+            List<MegaProBook> books;
+            try {
+                books = deduplicateValidBooks(megaProClient.searchBooks(course.getTitle(), limit));
+            } catch (RuntimeException exception) {
+                disciplinesFailed++;
+                log.warn(
+                        "megapro_course_sync_failed courseId={} title=\"{}\" message=\"{}\"",
+                        course.getId(),
+                        course.getTitle(),
+                        exception.getMessage()
+                );
+                continue;
+            }
+
+            // An empty remote response can also mean a temporary upstream problem. Never erase good data for it.
+            if (books.isEmpty()) {
+                disciplinesPreserved++;
+                continue;
+            }
+
             megaProResourceCacheRepository.deleteByCourseId(course.getId());
-            var books = megaProClient.searchBooks(course.getTitle(), limit);
             for (var book : books) {
                 var entity = new MegaProResourceCacheEntity();
                 entity.setId("megapro-cache-" + UUID.randomUUID());
@@ -186,9 +243,21 @@ public class LibraryService {
                 megaProResourceCacheRepository.save(entity);
                 booksCached++;
             }
+            disciplinesSynchronized++;
         }
 
-        return new MegaProSyncReport(courses.size(), booksCached, syncedAt, "Megapro synchronization completed");
+        String message = disciplinesFailed == 0
+                ? "MegaPro synchronization completed; empty upstream results preserved existing books"
+                : "MegaPro synchronization completed with upstream errors; existing books were preserved for failed disciplines";
+        return new MegaProSyncReport(
+                disciplinesSynchronized,
+                disciplinesPreserved,
+                disciplinesFailed,
+                booksCached,
+                megaProResourceCacheRepository.count(),
+                syncedAt,
+                message
+        );
     }
 
     @Transactional(readOnly = true)
@@ -205,6 +274,57 @@ public class LibraryService {
                 String.join(" ", tags)
         )));
         return searchable.contains(normalizeForSearch(query));
+    }
+
+    private BookSearchResult toBookSearchResult(MegaProResourceCacheEntity item) {
+        return new BookSearchResult(
+                item.getExternalId(),
+                item.getTitle(),
+                item.getAuthor(),
+                item.getPublicationYear(),
+                item.getUrl(),
+                item.getType(),
+                item.getDiscipline(),
+                CourseMetadataSupport.parseCsv(item.getDisciplineTagsCsv()),
+                item.getSyncedAt()
+        );
+    }
+
+    private List<MegaProBook> deduplicateValidBooks(List<MegaProBook> books) {
+        if (books == null || books.isEmpty()) {
+            return List.of();
+        }
+
+        var uniqueBooks = new LinkedHashMap<String, MegaProBook>();
+        for (var book : books) {
+            if (book == null || normalized(book.title()) == null) {
+                continue;
+            }
+            var key = normalized(book.externalId());
+            if (key == null) {
+                key = normalizeForSearch(book.title() + " " + safe(book.author()));
+            }
+            uniqueBooks.putIfAbsent(key, book);
+        }
+        return List.copyOf(uniqueBooks.values());
+    }
+
+    private MegaProSyncReport syncReport(
+            int disciplinesSynchronized,
+            int disciplinesPreserved,
+            int disciplinesFailed,
+            int booksCached,
+            String message
+    ) {
+        return new MegaProSyncReport(
+                disciplinesSynchronized,
+                disciplinesPreserved,
+                disciplinesFailed,
+                booksCached,
+                megaProResourceCacheRepository.count(),
+                Instant.now(),
+                message
+        );
     }
 
     private String normalized(String value) {
@@ -242,8 +362,23 @@ public class LibraryService {
 
     public record MegaProSyncReport(
             int disciplinesSynchronized,
+            int disciplinesPreserved,
+            int disciplinesFailed,
             int booksCached,
+            long totalBooksCached,
             Instant syncedAt,
+            String message
+    ) {
+    }
+
+    public record MegaProCatalogStatus(
+            String state,
+            boolean integrationEnabled,
+            boolean synchronizationEnabled,
+            long booksCached,
+            long disciplinesWithBooks,
+            long activeDisciplines,
+            Instant lastSyncedAt,
             String message
     ) {
     }

@@ -168,7 +168,7 @@ cat esyllabus-backup.sql | docker exec -i esyllabus-postgres psql -U "$POSTGRES_
 | DU sync не запускается | Был ли валидный пользовательский JWT после рестарта, `DU_CACHE_ENABLED=true`. |
 | Ошибка `429` от DU | Проверить частоту sync, cooldown, frontend не должен напрямую дергать DU через backend compatibility route. |
 | Пустой directory/staff | DU sync не прошел или пользовательский token не пришел. |
-| Пустые книги | MegaPro выключен или cache пустой. |
+| Пустые книги | Проверить `GET /api/library/catalog-status`, затем `MEGAPRO_*`; пустой/ошибочный upstream response не удаляет существующий cache. |
 
 ## 9. Production hardening recommendations
 

@@ -68,7 +68,8 @@ Authorization: Bearer <DIGITAL_UNIVERSITY_JWT>
 
 | Method | Path | Query | Назначение |
 | --- | --- | --- | --- |
-| `GET` | `/api/library/books` | `query`, `limit` | Поиск книг в локальном MegaPro cache. |
+| `GET` | `/api/library/books` | `query` (optional), `limit` | Поиск книг или первые записи локального MegaPro cache. |
+| `GET` | `/api/library/catalog-status` | - | Состояние интеграции, количество книг и дата последней синхронизации. |
 | `GET` | `/api/library/disciplines` | `search` | Дисциплины с количеством синхронизированных книг. |
 | `GET` | `/api/library/book-tags` | `search` | Теги книг и количество книг. |
 | `POST` | `/api/library/megapro/sync` | - | Ручной запуск MegaPro sync. |
@@ -121,4 +122,3 @@ curl -X POST "$BASE_URL/api/syllabi" \
 curl -X POST "$BASE_URL/api/syllabi/syllabus-uuid/submit-review" \
   -H "Authorization: Bearer $TOKEN"
 ```
-

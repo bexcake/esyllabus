@@ -37,7 +37,17 @@ services:
       DU_CACHE_PAGE_SIZE: ${DU_CACHE_PAGE_SIZE:-200}
       DU_CACHE_MAX_PAGES: ${DU_CACHE_MAX_PAGES:-50}
       DU_JWT_ENABLED: ${DU_JWT_ENABLED:-true}
-      DU_JWT_SECRET: ${DU_JWT_SECRET:3DuEKnMai6u/L+/uGAJ0xmD+y/3pwKDqeDE4XNTi+yc=}
+      DU_JWT_SECRET: ${DU_JWT_SECRET:-}
+      MEGAPRO_ENABLED: ${MEGAPRO_ENABLED:-false}
+      MEGAPRO_BASE_URL: ${MEGAPRO_BASE_URL:-http://host.docker.internal:8091}
+      MEGAPRO_SEARCH_PATH: ${MEGAPRO_SEARCH_PATH:-/api/books/search}
+      MEGAPRO_CONNECT_TIMEOUT: ${MEGAPRO_CONNECT_TIMEOUT:-5s}
+      MEGAPRO_READ_TIMEOUT: ${MEGAPRO_READ_TIMEOUT:-10s}
+      MEGAPRO_AUTH_HEADER_NAME: ${MEGAPRO_AUTH_HEADER_NAME:-X-Api-Key}
+      MEGAPRO_AUTH_HEADER_VALUE: ${MEGAPRO_AUTH_HEADER_VALUE:-}
+      MEGAPRO_SYNC_ENABLED: ${MEGAPRO_SYNC_ENABLED:-true}
+      MEGAPRO_SYNC_CRON: "${MEGAPRO_SYNC_CRON:-0 0 3 * * *}"
+      MEGAPRO_SYNC_LIMIT_PER_COURSE: ${MEGAPRO_SYNC_LIMIT_PER_COURSE:-12}
     ports:
       - "8080:8080"
     healthcheck:
@@ -53,9 +63,8 @@ services:
       context: ../e-syllabus
       dockerfile: Dockerfile
     container_name: esyllabus-frontend
-    depends_on:
-      app:
-        condition: service_healthy
+    environment:
+      BACKEND_URL: ${FRONTEND_BACKEND_URL:-http://10.1.18.32:8084}
     ports:
       - "5173:80"
     restart: unless-stopped

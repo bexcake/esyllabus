@@ -56,7 +56,7 @@ curl http://<host>:<APP_PORT>/api/public/health
 | `DU_ENABLED` | Yes | `true` | Включить DU. |
 | `DU_BASE_URL` | Yes | `https://bridge-du.astanait.edu.kz` | DU bridge. |
 | `DU_CONNECT_TIMEOUT` | Optional | `5s` | Timeout соединения с DU. |
-| `DU_READ_TIMEOUT` | Optional | `30s` | Timeout чтения полного DU snapshot. |
+| `DU_READ_TIMEOUT` | Optional | `90s` | Timeout чтения полного DU snapshot. |
 | `DU_JWT_ENABLED` | Yes | `true` | Включить DU JWT validation. |
 | `DU_JWT_SECRET` | Yes | `***` | Передавать секретно. |
 | `DU_CACHE_ENABLED` | Recommended | `true` | Включить sync справочников. |

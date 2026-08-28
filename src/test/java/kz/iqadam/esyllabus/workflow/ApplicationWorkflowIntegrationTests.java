@@ -167,6 +167,60 @@ class ApplicationWorkflowIntegrationTests {
     }
 
     @Test
+    void exposesEveryFrontendApiOperationInOpenApi() throws Exception {
+        var paths = readJson(get("/v3/api-docs")).path("paths");
+        var expectedOperations = Map.ofEntries(
+                Map.entry("/api/me", List.of("get")),
+                Map.entry("/api/auth/me", List.of("get")),
+                Map.entry("/api/courses", List.of("get")),
+                Map.entry("/api/my-syllabi", List.of("get")),
+                Map.entry("/api/syllabi/review-queue", List.of("get")),
+                Map.entry("/api/directory/staff", List.of("get")),
+                Map.entry("/api/directory/staff/picker", List.of("get")),
+                Map.entry("/api/directory/staff/{username}", List.of("get")),
+                Map.entry("/api/directory/schools", List.of("get")),
+                Map.entry("/api/directory/programs", List.of("get")),
+                Map.entry("/api/directory/academic-years", List.of("get")),
+                Map.entry("/api/directory/trimesters", List.of("get")),
+                Map.entry("/api/directory/languages", List.of("get")),
+                Map.entry("/api/directory/degree-levels", List.of("get")),
+                Map.entry("/api/directory/course-types", List.of("get")),
+                Map.entry("/api/directory/assessment-stages", List.of("get")),
+                Map.entry("/api/directory/reviewers", List.of("get")),
+                Map.entry("/api/library/disciplines", List.of("get")),
+                Map.entry("/api/library/book-tags", List.of("get")),
+                Map.entry("/api/library/books", List.of("get")),
+                Map.entry("/api/library/megapro/sync", List.of("post")),
+                Map.entry("/api/syllabi", List.of("post")),
+                Map.entry("/api/syllabi/{syllabusId}", List.of("get", "put")),
+                Map.entry("/api/syllabi/{syllabusId}/metadata-options", List.of("get")),
+                Map.entry("/api/syllabi/{syllabusId}/reviewers", List.of("put")),
+                Map.entry("/api/syllabi/{syllabusId}/director", List.of("put")),
+                Map.entry("/api/syllabi/{syllabusId}/submit-review", List.of("post")),
+                Map.entry("/api/syllabi/{syllabusId}/colleague-approve", List.of("post")),
+                Map.entry("/api/syllabi/{syllabusId}/approve", List.of("post")),
+                Map.entry("/api/syllabi/{syllabusId}/return-for-fix", List.of("post")),
+                Map.entry("/api/syllabi/{syllabusId}/resources/import-from-library", List.of("post")),
+                Map.entry("/api/syllabi/{syllabusId}/export-pdf", List.of("get")),
+                Map.entry("/api/library/requests", List.of("get", "post")),
+                Map.entry("/api/library/requests/{requestId}", List.of("put", "delete")),
+                Map.entry("/api/library/requests/{requestId}/submit", List.of("post")),
+                Map.entry("/api/library/requests/{requestId}/director-approve", List.of("post")),
+                Map.entry("/api/library/requests/{requestId}/director-reject", List.of("post")),
+                Map.entry("/api/library/requests/{requestId}/library-feedback", List.of("post")),
+                Map.entry("/api/library/requests/export", List.of("get")),
+                Map.entry("/api/library/requests/{requestId}/export-form", List.of("get"))
+        );
+
+        expectedOperations.forEach((path, methods) -> {
+            assertThat(paths.has(path)).as("OpenAPI path %s", path).isTrue();
+            methods.forEach(method -> assertThat(paths.path(path).has(method))
+                    .as("OpenAPI operation %s %s", method.toUpperCase(), path)
+                    .isTrue());
+        });
+    }
+
+    @Test
     void nonBusinessEmployeeCanReadOwnProfileButCannotUseBusinessApi() throws Exception {
         mockMvc.perform(get("/api/me")
                         .with(duUser("employee", "Regular Employee", "employee")))

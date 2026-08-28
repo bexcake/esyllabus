@@ -133,7 +133,7 @@ public class DigitalUniversityCachedEmployeeController {
     }
 
     private void putIfMissing(ObjectNode node, String fieldName, String value) {
-        if (!node.hasNonNull(fieldName) && value != null) {
+        if (!node.hasNonNull(fieldName) && value != null && !value.isBlank()) {
             node.put(fieldName, value);
         }
     }

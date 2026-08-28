@@ -409,7 +409,7 @@ public class DirectoryService {
             String preferredSchoolId
     ) {
         var selected = selectAssignment(assignments, preferredSchoolId);
-        var schoolId = selected.map(StaffAssignmentEntity::getSchoolId).orElse(item.getSchoolId());
+        var schoolId = normalized(selected.map(StaffAssignmentEntity::getSchoolId).orElse(item.getSchoolId()));
         var positionTitle = selected.map(StaffAssignmentEntity::getPositionTitle).orElse(item.getPositionTitle());
         var workplace = selected.map(StaffAssignmentEntity::getOrganizationName).orElse(item.getWorkplace());
         return new StaffProfileResponse(
@@ -448,7 +448,7 @@ public class DirectoryService {
             String preferredSchoolId
     ) {
         var selected = selectAssignment(assignments, preferredSchoolId);
-        var schoolId = selected.map(StaffAssignmentEntity::getSchoolId).orElse(item.getSchoolId());
+        var schoolId = normalized(selected.map(StaffAssignmentEntity::getSchoolId).orElse(item.getSchoolId()));
         var positionTitle = selected.map(StaffAssignmentEntity::getPositionTitle).orElse(item.getPositionTitle());
         return new StaffPickerOptionResponse(
                 item.getUsername(),
@@ -484,7 +484,8 @@ public class DirectoryService {
     ) {
         var assignments = assignmentsByProfile.getOrDefault(profile.getId(), List.of());
         if (assignments.isEmpty()) {
-            return List.of(profile.getSchoolId());
+            var schoolId = normalized(profile.getSchoolId());
+            return schoolId == null ? List.of() : List.of(schoolId);
         }
         return assignments.stream()
                 .map(StaffAssignmentEntity::getSchoolId)

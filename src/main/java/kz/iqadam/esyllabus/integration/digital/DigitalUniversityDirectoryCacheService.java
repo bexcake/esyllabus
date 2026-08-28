@@ -32,7 +32,7 @@ public class DigitalUniversityDirectoryCacheService {
 
     private static final Logger log = LoggerFactory.getLogger(DigitalUniversityDirectoryCacheService.class);
 
-    private static final String REFERENCE_DATA_CACHE_KEY = "reference-data-v2";
+    private static final String REFERENCE_DATA_CACHE_KEY = "reference-data-v3";
 
     private final DigitalUniversityBridgeClient digitalUniversityBridgeClient;
     private final DigitalUniversityProperties properties;
@@ -175,6 +175,7 @@ public class DigitalUniversityDirectoryCacheService {
             seenSchoolIds.add(String.valueOf(schoolId));
             userProvisioningService.upsertSchool(school, now);
         }
+        var schoolReferenceData = userProvisioningService.buildSchoolReferenceData(schools);
 
         var programs = items(digitalUniversityBridgeClient.getEducationPrograms(null, bearerToken));
         var seenProgramIds = new LinkedHashSet<Long>();
@@ -217,7 +218,8 @@ public class DigitalUniversityDirectoryCacheService {
                     bearerToken,
                     expiresAt,
                     now,
-                    teachingEmployeeIds
+                    teachingEmployeeIds,
+                    schoolReferenceData
             );
         }
 

@@ -170,7 +170,7 @@ class DigitalUniversityDirectorySyncTests {
         var employee = staffProfileRepository.findByDuEmployeeId(1001L).orElseThrow();
         assertThat(employee.isActive()).isTrue();
         assertThat(employee.getDuSyncedAt()).isEqualTo(firstSync);
-        assertThat(cacheEntryRepository.findById("reference-data-v2").orElseThrow().getRefreshedAt())
+        assertThat(cacheEntryRepository.findById("reference-data-v3").orElseThrow().getRefreshedAt())
                 .isEqualTo(firstSync);
     }
 
@@ -221,6 +221,86 @@ class DigitalUniversityDirectorySyncTests {
                     assertThat(assignment.getStatusName()).isEqualTo("Working");
                     assertThat(assignment.isActiveSchoolAssignment()).isTrue();
                 });
+    }
+
+    @Test
+    void mapsSchoolOrganizationIdsAndProvisionsHeadWithoutJobInfo() {
+        bridgeClient.schools = List.of(bridgeClient.school(
+                1,
+                1065,
+                12251,
+                "director@astanait.edu.kz",
+                "School of Software Engineering"
+        ));
+        bridgeClient.employees = List.of(
+                bridgeClient.employeeWithJobInfo(
+                        2,
+                        2,
+                        "teacher@astanait.edu.kz",
+                        bridgeClient.jobInfoAssignment(
+                                31,
+                                2,
+                                "School of Software Engineering",
+                                "Senior Lecturer",
+                                1,
+                                "Working"
+                        )
+                ),
+                bridgeClient.employeeWithJobInfo(
+                        1065,
+                        12251,
+                        "director@astanait.edu.kz"
+                ),
+                bridgeClient.employeeWithJobInfo(
+                        1,
+                        1,
+                        "employee@astanait.edu.kz",
+                        bridgeClient.jobInfoAssignment(
+                                46,
+                                1,
+                                "Department of Academic Affairs",
+                                "Dispatcher Specialist",
+                                1,
+                                "Working"
+                        )
+                )
+        );
+        bridgeClient.disciplines = List.of(
+                bridgeClient.discipline(22, 1, 2, "Cloud Computing")
+        );
+
+        cacheService.refreshReferenceData("du-token", Instant.parse("2026-08-28T03:00:00Z"));
+
+        var teacher = staffProfileRepository.findByDuEmployeeId(2L).orElseThrow();
+        assertThat(teacher.getRole()).isEqualTo(StaffRole.TEACHER);
+        assertThat(teacher.getSchoolId()).isEqualTo("1");
+        assertThat(staffAssignmentRepository.findByDuEmployeeId(2L))
+                .singleElement()
+                .satisfies(assignment -> {
+                    assertThat(assignment.getDuOrganizationId()).isEqualTo(31L);
+                    assertThat(assignment.getSchoolId()).isEqualTo("1");
+                });
+
+        var director = staffProfileRepository.findByDuEmployeeId(1065L).orElseThrow();
+        assertThat(director.getRole()).isEqualTo(StaffRole.SCHOOL_DIRECTOR);
+        assertThat(director.getSchoolId()).isEqualTo("1");
+        assertThat(director.isActive()).isTrue();
+        assertThat(staffAssignmentRepository.findByDuEmployeeId(1065L))
+                .singleElement()
+                .satisfies(assignment -> {
+                    assertThat(assignment.getSchoolId()).isEqualTo("1");
+                    assertThat(assignment.getPositionTitle()).isEqualTo("School Director");
+                });
+
+        assertThat(schoolRepository.findById("31")).isEmpty();
+        assertThat(schoolRepository.findById("46")).isEmpty();
+        var employeeWithoutSchool = staffProfileRepository.findByDuEmployeeId(1L).orElseThrow();
+        assertThat(employeeWithoutSchool.getRole()).isEqualTo(StaffRole.EMPLOYEE);
+        assertThat(employeeWithoutSchool.getSchoolId()).isEmpty();
+        assertThat(employeeWithoutSchool.isActive()).isFalse();
+        assertThat(directoryService.getStaff("1", null))
+                .extracting(item -> item.id())
+                .containsExactlyInAnyOrder("du-employee-2", "du-employee-1065");
     }
 
     @Test
@@ -462,13 +542,17 @@ class DigitalUniversityDirectorySyncTests {
         }
 
         JsonNode school(int id, int headEmployeeId, String headEmail) {
+            return school(id, headEmployeeId, headEmployeeId + 10000, headEmail, "School " + id);
+        }
+
+        JsonNode school(int id, int headEmployeeId, int headUserId, String headEmail, String name) {
             var school = json.objectNode();
             school.put("id", id);
-            school.put("schoolNameEn", "School " + id);
+            school.put("schoolNameEn", name);
             school.put("status", true);
             var head = school.putObject("schoolHead");
             head.put("employeeId", headEmployeeId);
-            head.put("userId", headEmployeeId + 10000);
+            head.put("userId", headUserId);
             head.put("email", headEmail);
             return school;
         }
@@ -554,8 +638,26 @@ class DigitalUniversityDirectorySyncTests {
                 int statusId,
                 String statusName
         ) {
+            return jobInfoAssignment(
+                    organizationId,
+                    departmentTypeId,
+                    "School " + organizationId,
+                    positionName,
+                    statusId,
+                    statusName
+            );
+        }
+
+        JsonNode jobInfoAssignment(
+                int organizationId,
+                int departmentTypeId,
+                String organizationName,
+                String positionName,
+                int statusId,
+                String statusName
+        ) {
             var job = json.objectNode();
-            job.set("department", namedRef(organizationId, "School " + organizationId));
+            job.set("department", namedRef(organizationId, organizationName));
             var departmentType = job.putObject("departmentType");
             departmentType.put("id", departmentTypeId);
             departmentType.put("name", departmentTypeId == 2 ? "School" : "Department");

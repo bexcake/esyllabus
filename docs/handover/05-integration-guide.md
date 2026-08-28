@@ -21,7 +21,7 @@ Backend не использует Basic Auth и не имеет отдельно
 | `DU_ENABLED` | Включить DU-интеграцию. | `true` |
 | `DU_BASE_URL` | Base URL DU bridge. | `https://bridge-du.astanait.edu.kz` |
 | `DU_CONNECT_TIMEOUT` | Timeout установления соединения. | `5s` |
-| `DU_READ_TIMEOUT` | Timeout полного ответа, включая большой employees snapshot. | `30s` |
+| `DU_READ_TIMEOUT` | Timeout полного ответа, включая большой disciplines snapshot. | `90s` |
 | `DU_JWT_ENABLED` | Включить JWT validation. | `true` |
 | `DU_JWT_SECRET` | HMAC secret для проверки DU JWT. | Передается секретно |
 | `DU_CACHE_ENABLED` | Включить sync справочников. | `true` |

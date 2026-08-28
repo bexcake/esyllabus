@@ -182,8 +182,18 @@ public class DigitalUniversityDirectoryCacheService {
             seenProgramIds.add(upsertProgram(program, now));
         }
 
-        var teacherDisciplines = items(
-                digitalUniversityBridgeClient.getTeacherDisciplines(null, null, null, null, bearerToken)
+        var teacherDisciplines = collectPaged(
+                (page, size) -> digitalUniversityBridgeClient.getTeacherDisciplines(
+                        null,
+                        null,
+                        null,
+                        null,
+                        page,
+                        size,
+                        bearerToken
+                ),
+                pageSize,
+                maxPages
         );
         var teachingEmployeeIds = teachingEmployeeIds(teacherDisciplines);
         var seenCourseIds = new LinkedHashSet<String>();
@@ -304,15 +314,11 @@ public class DigitalUniversityDirectoryCacheService {
         var firstItems = items(firstResponse);
         result.addAll(firstItems);
 
-        var totalItems = totalItems(firstResponse);
-        if (totalItems != null && totalItems > result.size() && totalItems <= (long) pageSize * maxPages) {
-            var allResponse = fetchPage.fetch(0, Math.toIntExact(totalItems));
-            var allItems = items(allResponse);
-            if (allItems.size() >= totalItems) {
-                return allItems;
-            }
+        if (!hasPaginationMetadata(firstResponse)) {
+            return result;
         }
 
+        var totalItems = totalItems(firstResponse);
         var firstTotalPages = totalPages(firstResponse, pageSize);
         if (firstTotalPages != null && firstTotalPages > maxPages) {
             throw new IllegalStateException(
@@ -340,6 +346,16 @@ public class DigitalUniversityDirectoryCacheService {
             }
         }
         return requireCompleteSnapshot(result, totalItems);
+    }
+
+    private boolean hasPaginationMetadata(JsonNode response) {
+        if (response == null || response.isMissingNode() || response.isNull()) {
+            return false;
+        }
+        return totalItems(response) != null
+                || response.has("totalPages")
+                || response.has("page")
+                || response.has("number");
     }
 
     private List<JsonNode> requireCompleteSnapshot(List<JsonNode> result, Long totalItems) {

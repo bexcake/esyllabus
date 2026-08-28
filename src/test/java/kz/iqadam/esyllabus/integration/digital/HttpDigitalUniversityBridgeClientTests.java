@@ -43,11 +43,11 @@ class HttpDigitalUniversityBridgeClientTests {
         var server = MockRestServiceServer.bindTo(builder).build();
         var client = new HttpDigitalUniversityBridgeClient(builder.build(), properties(), tokenResolver(), new ObjectMapper());
 
-        server.expect(requestTo(BASE_URL + "/api/v1/teacher_disciplines?schoolId=3&teacherId=42&academicYear=2026&term=1"))
-                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer du-token"))
+        server.expect(requestTo(BASE_URL + "/api/v1/teacher_disciplines?schoolId=3&teacherId=42&academicYear=2026&term=1&page=2&size=200"))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer user-token"))
                 .andRespond(withSuccess("{\"items\":[]}", MediaType.APPLICATION_JSON));
 
-        var response = client.getTeacherDisciplines(3, 42, 2026, 1);
+        var response = client.getTeacherDisciplines(3, 42, 2026, 1, 2, 200, "user-token");
 
         assertThat(response.path("items").isArray()).isTrue();
         server.verify();

@@ -26,15 +26,33 @@ Backend-сервис для управления силлабусами, про�
 
 ## Быстрый запуск
 
+`docker-compose.yml` поднимает PostgreSQL, backend и frontend единым стеком.
+
 ```bash
 docker compose up -d --build
 ```
+
+Для локального smoke-теста без запросов в DU Bridge используйте отдельный тестовый HMAC secret (никогда не переносите его в production):
+
+```powershell
+$env:DU_ENABLED = 'false'
+$env:DU_JWT_SECRET = 'dGVzdC1kdS1zZWNyZXQ='
+docker compose up -d --build
+```
+
+В тестовом JWT должны присутствовать `sub`, `email`, `name`, `roles` и `exp`. В production оставьте `DU_ENABLED=true` и передайте реальный `DU_JWT_SECRET` через CI/CD variables.
 
 Проверка:
 
 ```bash
 curl http://localhost:8080/api/public/health
 curl http://localhost:8080/actuator/health
+```
+
+Frontend:
+
+```text
+http://localhost:5173
 ```
 
 Swagger UI:

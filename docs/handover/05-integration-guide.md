@@ -27,7 +27,7 @@ Backend не использует Basic Auth и не имеет отдельно
 | `DU_CACHE_ENABLED` | Включить sync справочников. | `true` |
 | `DU_CACHE_REFRESH_INTERVAL` | TTL локального marker sync. | `24h` |
 | `DU_CACHE_REFRESH_CRON` | Ежедневное расписание sync. | `0 0 3 * * *` |
-| `DU_CACHE_PAGE_SIZE` | Размер страницы для paginated employees endpoint. | `100` |
+| `DU_CACHE_PAGE_SIZE` | Размер страницы для paginated employees и teacher disciplines endpoints. | `200` |
 | `DU_CACHE_MAX_PAGES` | Защита от бесконечной пагинации. | `50` |
 
 `DU_SERVICE_TOKEN` не используется и не должен задаваться в CI/CD variables.

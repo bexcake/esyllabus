@@ -39,4 +39,16 @@ public interface DigitalUniversityBridgeClient {
     JsonNode getTeacherDisciplines(Integer schoolId, Integer teacherId, Integer academicYear, Integer term);
 
     JsonNode getTeacherDisciplines(Integer schoolId, Integer teacherId, Integer academicYear, Integer term, String bearerToken);
+
+    default JsonNode getTeacherDisciplines(
+            Integer schoolId,
+            Integer teacherId,
+            Integer academicYear,
+            Integer term,
+            int page,
+            int size,
+            String bearerToken
+    ) {
+        return getTeacherDisciplines(schoolId, teacherId, academicYear, term, bearerToken);
+    }
 }

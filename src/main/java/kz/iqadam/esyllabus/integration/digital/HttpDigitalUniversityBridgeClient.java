@@ -152,6 +152,29 @@ final class HttpDigitalUniversityBridgeClient implements DigitalUniversityBridge
         );
     }
 
+    @Override
+    public JsonNode getTeacherDisciplines(
+            Integer schoolId,
+            Integer teacherId,
+            Integer academicYear,
+            Integer term,
+            int page,
+            int size,
+            String bearerToken
+    ) {
+        return get(
+                bearerToken,
+                properties.teacherDisciplinesPath(),
+                Map.of(),
+                queryParam("schoolId", schoolId),
+                queryParam("teacherId", teacherId),
+                queryParam("academicYear", academicYear),
+                queryParam("term", term),
+                queryParam("page", normalizedPage(page)),
+                queryParam("size", normalizedSize(size))
+        );
+    }
+
     private String currentToken() {
         return tokenResolver.currentToken()
                 .orElseThrow(() -> new AccessDeniedException("Digital University bearer token is required"));

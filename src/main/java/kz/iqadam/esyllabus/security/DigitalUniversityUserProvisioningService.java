@@ -270,6 +270,22 @@ public class DigitalUniversityUserProvisioningService {
 
     private List<AssignmentSnapshot> assignmentSnapshots(JsonNode employee, Long employeeId) {
         var result = new ArrayList<AssignmentSnapshot>();
+        var jobInfo = employee.path("jobInfo");
+        if (jobInfo.isArray()) {
+            for (var job : jobInfo) {
+                var department = job.path("department");
+                if (longValue(department.path("id")) == null || !department.isObject()) {
+                    continue;
+                }
+                var assignment = (com.fasterxml.jackson.databind.node.ObjectNode) department.deepCopy();
+                copyIfPresent(job, assignment, "departmentType");
+                copyIfPresent(job, assignment, "position");
+                copyIfPresent(job, assignment, "status");
+                result.add(toAssignmentSnapshot(employee, employeeId, assignment, null));
+            }
+            return List.copyOf(result);
+        }
+
         var departments = employee.path("departments");
         if (departments.isArray()) {
             for (var assignment : departments) {
@@ -290,6 +306,12 @@ public class DigitalUniversityUserProvisioningService {
             result.add(toAssignmentSnapshot(employee, employeeId, department, 1L));
         }
         return List.copyOf(result);
+    }
+
+    private void copyIfPresent(JsonNode source, com.fasterxml.jackson.databind.node.ObjectNode target, String field) {
+        if (source.has(field)) {
+            target.set(field, source.path(field).deepCopy());
+        }
     }
 
     private AssignmentSnapshot toAssignmentSnapshot(

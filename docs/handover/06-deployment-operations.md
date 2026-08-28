@@ -62,7 +62,7 @@ curl http://<host>:<APP_PORT>/api/public/health
 | `DU_CACHE_ENABLED` | Recommended | `true` | Включить sync справочников. |
 | `DU_CACHE_REFRESH_INTERVAL` | Optional | `24h` | TTL локального marker. |
 | `DU_CACHE_REFRESH_CRON` | Optional | `0 0 3 * * *` | Ежедневный sync в 03:00. |
-| `DU_CACHE_PAGE_SIZE` | Optional | `100` | Page size DU employees. |
+| `DU_CACHE_PAGE_SIZE` | Optional | `200` | Page size DU employees and teacher disciplines. |
 | `DU_CACHE_MAX_PAGES` | Optional | `50` | Защита от бесконечной пагинации. |
 
 Не задавать:

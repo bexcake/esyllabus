@@ -34,13 +34,37 @@ services:
       DU_CACHE_ENABLED: ${DU_CACHE_ENABLED:-true}
       DU_CACHE_REFRESH_INTERVAL: ${DU_CACHE_REFRESH_INTERVAL:-24h}
       DU_CACHE_REFRESH_CRON: "${DU_CACHE_REFRESH_CRON:-0 0 3 * * *}"
-      DU_CACHE_PAGE_SIZE: ${DU_CACHE_PAGE_SIZE:-100}
+      DU_CACHE_PAGE_SIZE: ${DU_CACHE_PAGE_SIZE:-200}
       DU_CACHE_MAX_PAGES: ${DU_CACHE_MAX_PAGES:-50}
       DU_JWT_ENABLED: ${DU_JWT_ENABLED:-true}
-      DU_JWT_SECRET: ${DU_JWT_SECRET:-}
+      DU_JWT_SECRET: ${DU_JWT_SECRET:3DuEKnMai6u/L+/uGAJ0xmD+y/3pwKDqeDE4XNTi+yc=}
     ports:
       - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ../e-syllabus
+      dockerfile: Dockerfile
+    container_name: esyllabus-frontend
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "5173:80"
     restart: unless-stopped
 
 volumes:
   postgres-data:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.253.240.0/24

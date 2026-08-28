@@ -175,6 +175,55 @@ class DigitalUniversityDirectorySyncTests {
     }
 
     @Test
+    void synchronizesEveryTeacherDisciplinePage() {
+        bridgeClient.schools = List.of(bridgeClient.school(7, 1001, "director@astanait.edu.kz"));
+        bridgeClient.disciplines = List.of(
+                bridgeClient.discipline(501, 7, 1001, "Algorithms"),
+                bridgeClient.discipline(502, 7, 1002, "Databases"),
+                bridgeClient.discipline(503, 7, 1003, "Machine Learning"),
+                bridgeClient.discipline(504, 7, 1004, "Computer Networks"),
+                bridgeClient.discipline(505, 7, 1005, "Operating Systems")
+        );
+
+        cacheService.refreshReferenceData("du-token", Instant.parse("2026-07-22T03:00:00Z"));
+
+        assertThat(courseRepository.findAll())
+                .extracting(item -> item.getId())
+                .containsExactlyInAnyOrder(
+                        "du-subject-501",
+                        "du-subject-502",
+                        "du-subject-503",
+                        "du-subject-504",
+                        "du-subject-505"
+                );
+    }
+
+    @Test
+    void synchronizesCurrentEmployeeJobInfoShape() {
+        bridgeClient.schools = List.of(bridgeClient.school(7, 1001, "director@astanait.edu.kz"));
+        bridgeClient.employees = List.of(bridgeClient.employeeWithJobInfo(
+                1002,
+                5002,
+                "lecturer@astanait.edu.kz",
+                bridgeClient.jobInfoAssignment(7, 2, "Senior Lecturer", 1, "Working")
+        ));
+
+        cacheService.refreshReferenceData("du-token", Instant.parse("2026-07-22T03:00:00Z"));
+
+        var employee = staffProfileRepository.findByDuEmployeeId(1002L).orElseThrow();
+        assertThat(employee.getSchoolId()).isEqualTo("7");
+        assertThat(employee.getPositionTitle()).isEqualTo("Senior Lecturer");
+        assertThat(employee.getRole()).isEqualTo(StaffRole.TEACHER);
+        assertThat(staffAssignmentRepository.findByStaffProfileIdOrderBySchoolIdAscPositionTitleAsc(employee.getId()))
+                .singleElement()
+                .satisfies(assignment -> {
+                    assertThat(assignment.getDepartmentTypeId()).isEqualTo(2L);
+                    assertThat(assignment.getStatusName()).isEqualTo("Working");
+                    assertThat(assignment.isActiveSchoolAssignment()).isTrue();
+                });
+    }
+
+    @Test
     void synchronizesMultipleAssignmentsAndUsesOnlyActiveSchoolMemberships() {
         bridgeClient.schools = List.of(
                 bridgeClient.school(7, 1001, "director@astanait.edu.kz"),
@@ -399,6 +448,19 @@ class DigitalUniversityDirectorySyncTests {
             return itemsResponse(disciplines);
         }
 
+        @Override
+        public JsonNode getTeacherDisciplines(
+                Integer schoolId,
+                Integer teacherId,
+                Integer academicYear,
+                Integer term,
+                int page,
+                int size,
+                String bearerToken
+        ) {
+            return disciplinePage(page, size);
+        }
+
         JsonNode school(int id, int headEmployeeId, String headEmail) {
             var school = json.objectNode();
             school.put("id", id);
@@ -464,6 +526,42 @@ class DigitalUniversityDirectorySyncTests {
                 departments.add(assignment);
             }
             return employee;
+        }
+
+        JsonNode employeeWithJobInfo(
+                int employeeId,
+                int userId,
+                String email,
+                JsonNode... jobs
+        ) {
+            var employee = json.objectNode();
+            employee.put("employeeId", employeeId);
+            employee.put("userId", userId);
+            employee.put("email", email);
+            employee.put("firstName", "Employee" + employeeId);
+            employee.put("lastName", "Test");
+            var jobInfo = employee.putArray("jobInfo");
+            for (var job : jobs) {
+                jobInfo.add(job);
+            }
+            return employee;
+        }
+
+        JsonNode jobInfoAssignment(
+                int organizationId,
+                int departmentTypeId,
+                String positionName,
+                int statusId,
+                String statusName
+        ) {
+            var job = json.objectNode();
+            job.set("department", namedRef(organizationId, "School " + organizationId));
+            var departmentType = job.putObject("departmentType");
+            departmentType.put("id", departmentTypeId);
+            departmentType.put("name", departmentTypeId == 2 ? "School" : "Department");
+            job.set("position", namedRef(organizationId * 10, positionName));
+            job.set("status", namedRef(statusId, statusName));
+            return job;
         }
 
         JsonNode employeeWithSharedAssignmentDetails(
@@ -551,6 +649,20 @@ class DigitalUniversityDirectorySyncTests {
             response.put("totalPages", (int) Math.ceil(total / (double) normalizedSize));
             var data = response.putArray("data");
             employees.subList(from, to).forEach(data::add);
+            return response;
+        }
+
+        private JsonNode disciplinePage(int page, int size) {
+            var response = json.objectNode();
+            var normalizedSize = Math.max(1, size);
+            var from = Math.min(Math.max(0, page) * normalizedSize, disciplines.size());
+            var to = Math.min(from + normalizedSize, disciplines.size());
+            response.put("page", page);
+            response.put("pageSize", normalizedSize);
+            response.put("totalElements", disciplines.size());
+            response.put("totalPages", (int) Math.ceil(disciplines.size() / (double) normalizedSize));
+            var items = response.putArray("items");
+            disciplines.subList(from, to).forEach(items::add);
             return response;
         }
 

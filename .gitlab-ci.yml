@@ -60,6 +60,84 @@ deploy_prod:
 
       cat /tmp/esyllabus-health.json
 
+    - |
+      if [ -n "${DU_TEACHER_SMOKE_TOKEN:-}" ] && [ -n "${DU_DIRECTOR_SMOKE_TOKEN:-}" ]; then
+        APP_BINDING="$(docker compose -f docker-compose.prod.yml --env-file .env port app 8080 | head -n 1)"
+        APP_PORT="${APP_BINDING##*:}"
+        APP_BASE_URL="http://127.0.0.1:${APP_PORT}"
+        DIRECTORY_READY=false
+
+        echo "Starting authenticated Digital University smoke test..."
+        curl --fail --silent --show-error \
+          --header "Authorization: Bearer ${DU_TEACHER_SMOKE_TOKEN}" \
+          "${APP_BASE_URL}/api/me" > /tmp/esyllabus-teacher-me.json
+
+        for attempt in $(seq 1 24); do
+          curl --fail --silent --show-error \
+            --header "Authorization: Bearer ${DU_TEACHER_SMOKE_TOKEN}" \
+            "${APP_BASE_URL}/api/directory/staff?schoolId=1" > /tmp/esyllabus-school-staff.json
+
+          if grep --quiet '"username":"mail2@ss.ss"' /tmp/esyllabus-school-staff.json \
+            && grep --quiet '"username":"mail12251@ss.ss"' /tmp/esyllabus-school-staff.json; then
+            DIRECTORY_READY=true
+            break
+          fi
+
+          sleep 10
+        done
+
+        if [ "${DIRECTORY_READY}" != "true" ]; then
+          echo "Digital University directory did not synchronize the expected school staff in time."
+          docker compose -f docker-compose.prod.yml --env-file .env logs --tail=200 app
+          exit 1
+        fi
+
+        curl --fail --silent --show-error \
+          --header "Authorization: Bearer ${DU_TEACHER_SMOKE_TOKEN}" \
+          "${APP_BASE_URL}/api/me" > /tmp/esyllabus-teacher-me.json
+        curl --fail --silent --show-error \
+          --header "Authorization: Bearer ${DU_DIRECTOR_SMOKE_TOKEN}" \
+          "${APP_BASE_URL}/api/me" > /tmp/esyllabus-director-me.json
+        curl --fail --silent --show-error \
+          --header "Authorization: Bearer ${DU_TEACHER_SMOKE_TOKEN}" \
+          "${APP_BASE_URL}/api/directory/schools" > /tmp/esyllabus-schools.json
+        curl --fail --silent --show-error \
+          --header "Authorization: Bearer ${DU_TEACHER_SMOKE_TOKEN}" \
+          "${APP_BASE_URL}/api/directory/programs" > /tmp/esyllabus-programs.json
+        curl --fail --silent --show-error \
+          --header "Authorization: Bearer ${DU_TEACHER_SMOKE_TOKEN}" \
+          "${APP_BASE_URL}/api/library/disciplines" > /tmp/esyllabus-disciplines.json
+
+        grep --quiet '"employeeId":2' /tmp/esyllabus-teacher-me.json
+        grep --quiet '"schoolId":"1"' /tmp/esyllabus-teacher-me.json
+        grep --quiet '"TEACHER"' /tmp/esyllabus-teacher-me.json
+        grep --quiet '"employeeId":1065' /tmp/esyllabus-director-me.json
+        grep --quiet '"schoolId":"1"' /tmp/esyllabus-director-me.json
+        grep --quiet '"DIRECTOR"' /tmp/esyllabus-director-me.json
+        grep --quiet '"id":"1"' /tmp/esyllabus-schools.json
+        ! grep --quiet 'du-school-unknown' /tmp/esyllabus-schools.json
+        ! grep --quiet '^\[\]$' /tmp/esyllabus-programs.json
+        ! grep --quiet '^\[\]$' /tmp/esyllabus-disciplines.json
+
+        for path in \
+          /api/courses \
+          /api/my-syllabi \
+          /api/review/queue \
+          /api/library/book-tags \
+          '/api/library/books?query=' \
+          /api/library/requests; do
+          curl --fail --silent --show-error \
+            --header "Authorization: Bearer ${DU_TEACHER_SMOKE_TOKEN}" \
+            "${APP_BASE_URL}${path}" > /dev/null
+        done
+
+        echo "Teacher profile: $(cat /tmp/esyllabus-teacher-me.json)"
+        echo "Director profile: $(cat /tmp/esyllabus-director-me.json)"
+        echo "Digital University smoke test passed."
+      else
+        echo "Authenticated smoke test skipped: runtime tokens were not provided."
+      fi
+
     - docker image prune -f
 
     - docker compose -f docker-compose.prod.yml --env-file .env ps

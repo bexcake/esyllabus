@@ -68,6 +68,7 @@ deploy_prod:
         DIRECTORY_READY=false
 
         echo "Starting authenticated Digital University smoke test..."
+        trap 'docker compose -f docker-compose.prod.yml --env-file .env logs --tail=200 app' ERR
         curl --fail --silent --show-error \
           --header "Authorization: Bearer ${DU_TEACHER_SMOKE_TOKEN}" \
           "${APP_BASE_URL}/api/me" > /tmp/esyllabus-teacher-me.json
@@ -75,12 +76,19 @@ deploy_prod:
         for attempt in $(seq 1 24); do
           curl --fail --silent --show-error \
             --header "Authorization: Bearer ${DU_TEACHER_SMOKE_TOKEN}" \
-            "${APP_BASE_URL}/api/directory/staff?schoolId=1" > /tmp/esyllabus-school-staff.json
+            "${APP_BASE_URL}/api/me" > /tmp/esyllabus-teacher-me.json
 
-          if grep --quiet '"username":"mail2@ss.ss"' /tmp/esyllabus-school-staff.json \
-            && grep --quiet '"username":"mail12251@ss.ss"' /tmp/esyllabus-school-staff.json; then
-            DIRECTORY_READY=true
-            break
+          if grep --quiet '"schoolId":"1"' /tmp/esyllabus-teacher-me.json \
+            && grep --quiet '"TEACHER"' /tmp/esyllabus-teacher-me.json; then
+            curl --fail --silent --show-error \
+              --header "Authorization: Bearer ${DU_TEACHER_SMOKE_TOKEN}" \
+              "${APP_BASE_URL}/api/directory/staff?schoolId=1" > /tmp/esyllabus-school-staff.json
+
+            if grep --quiet '"username":"mail2@ss.ss"' /tmp/esyllabus-school-staff.json \
+              && grep --quiet '"username":"mail12251@ss.ss"' /tmp/esyllabus-school-staff.json; then
+              DIRECTORY_READY=true
+              break
+            fi
           fi
 
           sleep 10
@@ -134,6 +142,7 @@ deploy_prod:
         echo "Teacher profile: $(cat /tmp/esyllabus-teacher-me.json)"
         echo "Director profile: $(cat /tmp/esyllabus-director-me.json)"
         echo "Digital University smoke test passed."
+        trap - ERR
       else
         echo "Authenticated smoke test skipped: runtime tokens were not provided."
       fi

@@ -130,6 +130,7 @@ public class SyllabusContentFactory {
         return java.util.Arrays.stream(instructorsCsv.split("\\|"))
                 .map(String::trim)
                 .filter(value -> !value.isBlank())
+                .distinct()
                 .toList();
     }
 }

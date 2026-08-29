@@ -576,10 +576,10 @@ public class DigitalUniversityDirectoryCacheService {
         if (!lessonTypes.isArray()) {
             return "";
         }
-        var names = new ArrayList<String>();
+        var names = new LinkedHashSet<String>();
         for (var lessonType : lessonTypes) {
             var teacher = lessonType.path("teacher");
-            names.add(firstNonBlank(
+            var name = normalized(firstNonBlank(
                     normalized(teacher.path("fullName").asText(null)),
                     String.join(" ", List.of(
                             Objects.toString(normalized(teacher.path("lastName").asText(null)), ""),
@@ -587,11 +587,11 @@ public class DigitalUniversityDirectoryCacheService {
                             Objects.toString(normalized(teacher.path("patronymic").asText(null)), "")
                     )).trim()
             ));
+            if (name != null) {
+                names.add(name);
+            }
         }
-        return String.join("|", names.stream()
-                .map(this::normalized)
-                .filter(Objects::nonNull)
-                .toList());
+        return String.join("|", names);
     }
 
     private Long requiredLong(JsonNode node, String message) {

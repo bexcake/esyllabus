@@ -413,7 +413,12 @@ class ApplicationWorkflowIntegrationTests {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("reviewerUsernames", List.of("director")))))
                 .andExpect(status().isBadRequest())
-                .andExpect(status().reason("School director cannot be added as a colleague reviewer because director approval happens last"));
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+                .andExpect(jsonPath("$.message").value("School director cannot be added as a colleague reviewer because director approval happens last"))
+                .andExpect(jsonPath("$.details").isMap())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.path").value("/api/syllabi/" + syllabusId + "/reviewers"));
 
         var completedContent = buildCompleteSyllabusContent(
                 (ObjectNode) createdSyllabus.path("content").deepCopy(),

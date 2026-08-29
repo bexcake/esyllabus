@@ -21,18 +21,27 @@ public class MegaProClientConfiguration {
         var requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(properties.readTimeout());
 
-        var restClient = RestClient.builder()
+        var restClientBuilder = RestClient.builder()
                 .baseUrl(properties.baseUrl().toString())
-                .requestFactory(requestFactory)
-                .defaultHeader(properties.authHeaderName(), properties.authHeaderValue())
-                .build();
+                .requestFactory(requestFactory);
 
-        return new HttpMegaProClient(restClient, properties);
+        if (hasText(properties.authHeaderName()) && hasText(properties.authHeaderValue())) {
+            restClientBuilder.defaultHeader(
+                    properties.authHeaderName().trim(),
+                    properties.authHeaderValue().trim()
+            );
+        }
+
+        return new HttpMegaProClient(restClientBuilder.build(), properties);
     }
 
     @Bean
     @ConditionalOnProperty(prefix = "megapro", name = "enabled", havingValue = "false", matchIfMissing = true)
     MegaProClient disabledMegaProClient() {
         return (query, limit) -> List.of();
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 }

@@ -19,7 +19,9 @@ public class OpenApiConfig {
                 .info(new Info()
                         .title("ESyllabus API")
                         .version("v1")
-                        .description("API for managing courses, syllabi, and library resources"))
+                        .description("API for managing courses, syllabi, and library resources. "
+                                + "Protected endpoints use Digital University Bearer JWT. "
+                                + "Error responses contain code, message, details, timestamp, path, and requestId."))
                 .components(new Components()
                         .addSecuritySchemes(DIGITAL_UNIVERSITY_BEARER_SCHEME, new SecurityScheme()
                                 .type(SecurityScheme.Type.HTTP)

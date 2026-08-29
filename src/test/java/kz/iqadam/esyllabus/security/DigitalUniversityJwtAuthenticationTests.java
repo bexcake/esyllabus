@@ -94,6 +94,7 @@ class DigitalUniversityJwtAuthenticationTests {
         mockMvc.perform(get("/api/auth/me")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_TOKEN"))
                 .andExpect(jsonPath("$.message").value("Invalid Digital University bearer token"));
     }
 
@@ -109,6 +110,7 @@ class DigitalUniversityJwtAuthenticationTests {
         mockMvc.perform(get("/api/auth/me")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token + "broken"))
                 .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_TOKEN"))
                 .andExpect(jsonPath("$.message").value("Invalid Digital University bearer token"));
     }
 
@@ -120,7 +122,43 @@ class DigitalUniversityJwtAuthenticationTests {
         mockMvc.perform(get("/api/auth/me")
                         .header(HttpHeaders.AUTHORIZATION, "Basic " + credentials))
                 .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"))
+                .andExpect(jsonPath("$.message").value("Digital University bearer token is required"))
                 .andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
+    }
+
+    @Test
+    void returnsStructuredAccessDeniedForUnsupportedEmployeeRole() throws Exception {
+        var token = token(Map.of(
+                "sub", 1003,
+                "email", "employee@astanait.edu.kz",
+                "name", "AITU Employee",
+                "roles", List.of("employee"),
+                "exp", Instant.now().plusSeconds(300).getEpochSecond()
+        ));
+
+        mockMvc.perform(get("/api/courses")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"))
+                .andExpect(jsonPath("$.message").value("Current Digital University user does not have access to this resource"));
+    }
+
+    @Test
+    void returnsStructuredNotFoundForUnknownApiRoute() throws Exception {
+        var token = token(Map.of(
+                "sub", 1004,
+                "email", "teacher@astanait.edu.kz",
+                "name", "AITU Teacher",
+                "roles", List.of("teacher"),
+                "exp", Instant.now().plusSeconds(300).getEpochSecond()
+        ));
+
+        mockMvc.perform(get("/api/does-not-exist")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.path").value("/api/does-not-exist"));
     }
 
     @Test

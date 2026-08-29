@@ -127,6 +127,12 @@ public class LibraryService {
     @Transactional(readOnly = true)
     public List<DisciplineCatalogItemResponse> getDisciplines(String search) {
         var normalizedSearch = normalized(search);
+        var cachedByCourseId = megaProResourceCacheRepository.findAll().stream()
+                .collect(java.util.stream.Collectors.groupingBy(
+                        MegaProResourceCacheEntity::getCourseId,
+                        LinkedHashMap::new,
+                        java.util.stream.Collectors.toList()
+                ));
         return courseRepository.findAll().stream()
                 .filter(course -> course.isActive())
                 .filter(course -> normalizedSearch == null
@@ -134,7 +140,7 @@ public class LibraryService {
                         .contains(normalizedSearch.toLowerCase(Locale.ROOT)))
                 .sorted(Comparator.comparing(course -> course.getTitle().toLowerCase(Locale.ROOT)))
                 .map(course -> {
-                    var cached = megaProResourceCacheRepository.findByCourseId(course.getId());
+                    var cached = cachedByCourseId.getOrDefault(course.getId(), List.of());
                     var lastSynced = cached.stream()
                             .map(MegaProResourceCacheEntity::getSyncedAt)
                             .max(Comparator.naturalOrder())

@@ -96,7 +96,27 @@ Authorization: Bearer <DIGITAL_UNIVERSITY_JWT>
 | --- | --- | --- |
 | `GET` | `/api/v1/user/employees` | Compatibility endpoint для frontend: возвращает сотрудников из локальной БД/cache, а не напрямую из DU. |
 
-## 8. Примеры curl
+## 8. Формат ошибок и correlation id
+
+Все API-ошибки имеют единый JSON-контракт:
+
+```json
+{
+  "code": "BAD_REQUEST",
+  "message": "School director must be selected before sending syllabus to review",
+  "details": {},
+  "timestamp": "2026-08-29T09:00:00Z",
+  "path": "/api/syllabi/syllabus-uuid/submit-review",
+  "requestId": "757109a4-7bf0-48f2-aad5-8b19bb6dd750"
+}
+```
+
+Для незаполненного силлабуса используется `code=SYLLABUS_INCOMPLETE`, а `details` содержит
+`progress`, `sectionsCompleted`, `sectionsTotal` и `missingSections`. Ответы `401/403`
+используют тот же формат. Header `X-Request-ID` можно передать с frontend; backend вернет его
+в response и запишет в лог. Если header отсутствует или невалиден, backend сгенерирует UUID.
+
+## 9. Примеры curl
 
 ```bash
 TOKEN="<DU_JWT>"

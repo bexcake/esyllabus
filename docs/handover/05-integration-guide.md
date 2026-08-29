@@ -134,6 +134,8 @@ MegaPro используется как источник книг/ресурсо
 | `megapro.sync-limit-per-course` | Лимит книг на курс при sync. |
 
 В текущем `application.properties` MegaPro по умолчанию выключен: `megapro.enabled=false`.
+Auth header отправляется только если одновременно заданы непустые `auth-header-name` и
+`auth-header-value`; интеграция также поддерживает MegaPro API без API key.
 
 ### 2.3. Backend endpoints для frontend
 

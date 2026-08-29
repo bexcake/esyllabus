@@ -1,16 +1,14 @@
 package kz.iqadam.esyllabus.security;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.util.Map;
+import kz.iqadam.esyllabus.config.HttpRequestLoggingFilter;
 import kz.iqadam.esyllabus.integration.digital.DigitalUniversityDirectoryCacheService;
 import kz.iqadam.esyllabus.integration.digital.DigitalUniversityUserTokenRegistry;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -25,20 +23,20 @@ public class DigitalUniversityBearerAuthenticationFilter extends OncePerRequestF
     private final DigitalUniversityUserProvisioningService userProvisioningService;
     private final DigitalUniversityUserTokenRegistry userTokenRegistry;
     private final DigitalUniversityDirectoryCacheService directoryCacheService;
-    private final ObjectMapper objectMapper;
+    private final SecurityErrorResponseWriter securityErrorResponseWriter;
 
     public DigitalUniversityBearerAuthenticationFilter(
             DigitalUniversityJwtService jwtService,
             DigitalUniversityUserProvisioningService userProvisioningService,
             DigitalUniversityUserTokenRegistry userTokenRegistry,
             DigitalUniversityDirectoryCacheService directoryCacheService,
-            ObjectMapper objectMapper
+            SecurityErrorResponseWriter securityErrorResponseWriter
     ) {
         this.jwtService = jwtService;
         this.userProvisioningService = userProvisioningService;
         this.userTokenRegistry = userTokenRegistry;
         this.directoryCacheService = directoryCacheService;
-        this.objectMapper = objectMapper;
+        this.securityErrorResponseWriter = securityErrorResponseWriter;
     }
 
     @Override
@@ -65,14 +63,17 @@ public class DigitalUniversityBearerAuthenticationFilter extends OncePerRequestF
             var authentication = new UsernamePasswordAuthenticationToken(user.email(), token, authorities);
             authentication.setDetails(user);
             SecurityContextHolder.getContext().setAuthentication(authentication);
+            request.setAttribute(HttpRequestLoggingFilter.AUTHENTICATED_USER_ATTRIBUTE, user.email());
             filterChain.doFilter(request, response);
         } catch (BadCredentialsException exception) {
             SecurityContextHolder.clearContext();
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-            objectMapper.writeValue(response.getWriter(), Map.of(
-                    "message", "Invalid Digital University bearer token"
-            ));
+            securityErrorResponseWriter.write(
+                    request,
+                    response,
+                    HttpServletResponse.SC_UNAUTHORIZED,
+                    "INVALID_TOKEN",
+                    "Invalid Digital University bearer token"
+            );
         }
     }
 

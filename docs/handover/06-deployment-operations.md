@@ -64,6 +64,14 @@ curl http://<host>:<APP_PORT>/api/public/health
 | `DU_CACHE_REFRESH_CRON` | Optional | `0 0 3 * * *` | Ежедневный sync в 03:00. |
 | `DU_CACHE_PAGE_SIZE` | Optional | `200` | Page size DU employees and teacher disciplines. |
 | `DU_CACHE_MAX_PAGES` | Optional | `50` | Защита от бесконечной пагинации. |
+| `MEGAPRO_ENABLED` | Required for books | `true` | Включить реальную интеграцию MegaPro. По умолчанию `false`. |
+| `MEGAPRO_BASE_URL` | Required for books | `https://<megapro-host>` | Base URL реального MegaPro API. |
+| `MEGAPRO_SEARCH_PATH` | Required for books | `/api/books/search` | Path поиска книг в API MegaPro. |
+| `MEGAPRO_AUTH_HEADER_NAME` | Optional | `X-Api-Key` | Имя auth header, если его требует MegaPro. |
+| `MEGAPRO_AUTH_HEADER_VALUE` | Optional/secret | `***` | Значение auth header; не отправляется, если пустое. |
+| `MEGAPRO_SYNC_ENABLED` | Recommended | `true` | Включить ежедневную синхронизацию. |
+| `MEGAPRO_SYNC_CRON` | Optional | `0 0 3 * * *` | Ежедневный sync в 03:00. |
+| `MEGAPRO_SYNC_LIMIT_PER_COURSE` | Optional | `12` | Максимум книг на дисциплину за один sync. |
 
 Не задавать:
 
@@ -118,6 +126,7 @@ Actuator health expected:
 
 HTTP request logs включают:
 
+- requestId;
 - method;
 - path;
 - status;
@@ -132,8 +141,12 @@ HTTP request logs включают:
 Пример:
 
 ```text
-http_request method=GET path="/api/me" status=200 durationMs=18 user=user@astanait.edu.kz remoteIp=10.1.20.5
+http_request requestId=757109a4-7bf0-48f2-aad5-8b19bb6dd750 method=GET path="/api/me" status=200 durationMs=18 user=user@astanait.edu.kz remoteIp=10.1.20.5
 ```
+
+Backend принимает безопасный `X-Request-ID` длиной до 64 символов или генерирует UUID и
+возвращает его в response. Параметры query с именами `token`, `password`, `secret`,
+`authorization` и `api-key` редактируются в логах.
 
 ## 7. Database operations
 

@@ -21,6 +21,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -134,5 +135,21 @@ class LibraryServiceTest {
         verify(cacheRepository, times(1)).save(entity.capture());
         assertThat(entity.getValue().getTitle()).isEqualTo("Software Testing");
         assertThat(entity.getValue().getDiscipline()).isEqualTo(course.getTitle());
+    }
+
+    @Test
+    void buildsDisciplineCatalogWithoutOneDatabaseQueryPerCourse() {
+        var cachedBook = new MegaProResourceCacheEntity();
+        cachedBook.setCourseId(course.getId());
+        cachedBook.setSyncedAt(java.time.Instant.parse("2026-08-29T08:00:00Z"));
+        when(cacheRepository.findAll()).thenReturn(List.of(cachedBook));
+
+        var disciplines = libraryService.getDisciplines(null);
+
+        assertThat(disciplines).hasSize(1);
+        assertThat(disciplines.getFirst().synchronizedBooks()).isEqualTo(1);
+        verify(cacheRepository).findAll();
+        verify(cacheRepository, never()).findByCourseId(any());
+        verifyNoInteractions(megaProClient);
     }
 }

@@ -196,6 +196,41 @@ class ApplicationWorkflowIntegrationTests {
     }
 
     @Test
+    void importingLibraryResourcesPreservesTheSavedDraftContent() throws Exception {
+        var created = readJson(post("/api/syllabi")
+                .with(duUser("teacher", "Aigerim Sadykova", "teacher"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{}"));
+        var syllabusId = created.path("id").asText();
+        var content = (ObjectNode) created.path("content").deepCopy();
+        content.put("overview", "<p>Keep this overview after the library import.</p>");
+        content.withArray("goals").add("Keep this goal");
+
+        mockMvc.perform(put("/api/syllabi/{syllabusId}", syllabusId)
+                        .with(duUser("teacher", "Aigerim Sadykova", "teacher"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(content)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/syllabi/{syllabusId}/resources/import-from-library", syllabusId)
+                        .with(duUser("teacher", "Aigerim Sadykova", "teacher"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "books", List.of(Map.of(
+                                        "title", "Imported test book",
+                                        "author", "Test Author",
+                                        "year", "2026",
+                                        "type", "Textbook",
+                                        "url", "https://library.example/books/1"
+                                ))
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.overview").value("<p>Keep this overview after the library import.</p>"))
+                .andExpect(jsonPath("$.content.goals[0]").value("Keep this goal"))
+                .andExpect(jsonPath("$.content.resources[0].title").value("Imported test book"));
+    }
+
+    @Test
     void exposesEveryFrontendApiOperationInOpenApi() throws Exception {
         var paths = readJson(get("/v3/api-docs")).path("paths");
         var expectedOperations = Map.ofEntries(

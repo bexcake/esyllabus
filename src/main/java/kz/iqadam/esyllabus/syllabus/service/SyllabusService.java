@@ -109,6 +109,7 @@ public class SyllabusService {
     @Transactional(readOnly = true)
     public List<MySyllabusCardResponse> getMySyllabi(CurrentUser user) {
         return syllabusRepository.findByOwnerEmailOrderByUpdatedAtDesc(user.email()).stream()
+                .sorted(SyllabusOrdering.personalSyllabi())
                 .map(item -> new MySyllabusCardResponse(
                         item.getId(),
                         item.getCourseId(),
@@ -408,7 +409,7 @@ public class SyllabusService {
                     return toCourseCatalogItem(course, latest == null ? SyllabusStatus.DRAFT : latest.getStatus(), latest == null ? null : latest.getId());
                 })
                 .filter(item -> filterCourse(item, search, degree, language, status, schoolId))
-                .sorted(Comparator.comparing(CourseCatalogItemResponse::title))
+                .sorted(SyllabusOrdering.courseCatalog())
                 .toList();
     }
 

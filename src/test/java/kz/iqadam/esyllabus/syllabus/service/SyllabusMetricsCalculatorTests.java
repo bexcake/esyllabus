@@ -1,6 +1,7 @@
 package kz.iqadam.esyllabus.syllabus.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -23,6 +24,45 @@ class SyllabusMetricsCalculatorTests {
 
     @Test
     void completeSyllabusGetsFullProgress() {
+        var content = completeSyllabus();
+
+        var metrics = calculator.calculate(content);
+        assertThat(metrics.sectionsCompleted()).isEqualTo(17);
+        assertThat(metrics.sectionsTotal()).isEqualTo(17);
+        assertThat(metrics.progress()).isEqualTo(100);
+        assertThat(metrics.readyForReview()).isTrue();
+    }
+
+    @Test
+    void hiddenAdditionalSectionDoesNotBlockReview() {
+        var content = completeSyllabus();
+        content.withArray("customSections").add(objectMapper.createObjectNode()
+                .put("id", "hidden-notes")
+                .put("title", "")
+                .put("visible", false));
+
+        var metrics = calculator.calculate(content);
+
+        assertThat(metrics.sectionsCompleted()).isEqualTo(18);
+        assertThat(metrics.sectionsTotal()).isEqualTo(18);
+        assertThat(metrics.readyForReview()).isTrue();
+    }
+
+    @Test
+    void incompleteInstructorAndInvalidGradingTotalAreReported() {
+        var content = completeSyllabus();
+        content.withArray("instructors").add(objectMapper.createObjectNode());
+        ((ObjectNode) content.withArray("gradingSchema").get(0)).put("weight", 90);
+
+        var metrics = calculator.calculate(content);
+
+        assertThat(metrics.readyForReview()).isFalse();
+        assertThat(metrics.missingSections())
+                .extracting(SyllabusMetrics.MissingSection::key)
+                .containsExactlyInAnyOrder("instructors", "grading-schema");
+    }
+
+    private ObjectNode completeSyllabus() {
         var content = contentFactory.createBlank();
         content.put("title", "Test");
         content.put("code", "C-1");
@@ -33,23 +73,20 @@ class SyllabusMetricsCalculatorTests {
         content.put("languageOfInstruction", "English");
         content.put("credits", 5);
         content.put("prerequisites", "none");
-        content.put("postrequisites", "none");
-        content.put("overview", "<p>Overview</p>");
-        content.put("academicIntegrity", "<p>Integrity</p>");
-        content.put("inclusionStatements", "<p>Inclusion</p>");
+        content.put("postrequisites", "next course");
+        content.put("overview", "Overview");
+        content.put("academicIntegrity", "Integrity");
+        content.put("inclusionStatements", "Inclusion");
 
         var workload = content.with("workload");
-        workload.put("lecturesHours", 10);
-        workload.put("practiceHours", 10);
-        workload.put("labHours", 10);
-        workload.put("iassHours", 10);
-        workload.put("sisHours", 10);
-        workload.put("totalHours", 50);
+        workload.put("lecturesHours", 30);
+        workload.put("practiceHours", 15);
+        workload.put("labHours", 0);
+        workload.put("iassHours", 15);
+        workload.put("sisHours", 90);
+        workload.put("totalHours", 150);
 
-        content.withArray("instructors").add(objectMapper.createObjectNode()
-                .put("fullName", "Teacher")
-                .put("position", "Prof")
-                .put("email", "teacher@uni.edu"));
+        content.withArray("instructors").add(objectMapper.createObjectNode().put("fullName", "Teacher"));
         content.withArray("goals").add("Goal");
         content.withArray("learningOutcomes").add("Outcome");
         content.withArray("teachingMethods").add("Method");
@@ -67,11 +104,6 @@ class SyllabusMetricsCalculatorTests {
         policies.put("classroomBehavior", "Respect");
         policies.put("communicationPolicy", "Email");
         policies.put("otherPolicies", "None");
-
-        var metrics = calculator.calculate(content);
-        assertThat(metrics.sectionsCompleted()).isEqualTo(17);
-        assertThat(metrics.sectionsTotal()).isEqualTo(17);
-        assertThat(metrics.progress()).isEqualTo(100);
-        assertThat(metrics.readyForReview()).isTrue();
+        return content;
     }
 }

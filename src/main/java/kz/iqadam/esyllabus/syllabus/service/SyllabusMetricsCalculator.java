@@ -1,6 +1,7 @@
 package kz.iqadam.esyllabus.syllabus.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Component;
@@ -31,7 +32,7 @@ public class SyllabusMetricsCalculator {
         addCheck(
                 coreCompletion,
                 missingSections,
-                arrayHasAny(content.path("instructors")),
+                instructorsComplete(content.path("instructors")),
                 "instructors",
                 "Instructors",
                 "Add at least one instructor."
@@ -90,7 +91,7 @@ public class SyllabusMetricsCalculator {
                 gradingIsComplete(content.path("gradingSchema")),
                 "grading-schema",
                 "Grading schema",
-                "Add grading items with name and weight."
+                "Add grading items with a name and positive weight; all weights must total 100%."
         );
         addCheck(
                 coreCompletion,
@@ -197,6 +198,10 @@ public class SyllabusMetricsCalculator {
     }
 
     private boolean additionalSectionComplete(JsonNode section) {
+        if (section.has("visible") && !section.path("visible").asBoolean(true)) {
+            return true;
+        }
+
         if (!hasText(section, "title")) {
             return false;
         }
@@ -257,8 +262,22 @@ public class SyllabusMetricsCalculator {
         if (!arrayHasAny(gradingSchema)) {
             return false;
         }
+        var totalWeight = 0;
         for (var item : gradingSchema) {
             if (item.path("name").asText("").trim().isBlank() || item.path("weight").asInt(0) <= 0) {
+                return false;
+            }
+            totalWeight += item.path("weight").asInt(0);
+        }
+        return totalWeight == 100;
+    }
+
+    private boolean instructorsComplete(JsonNode instructors) {
+        if (!arrayHasAny(instructors)) {
+            return false;
+        }
+        for (var instructor : instructors) {
+            if (instructor.path("fullName").asText("").trim().isBlank()) {
                 return false;
             }
         }
@@ -338,11 +357,21 @@ public class SyllabusMetricsCalculator {
             return false;
         }
         for (var item : items) {
-            if (!item.path("label").asText("").trim().isBlank() && !item.path("url").asText("").trim().isBlank()) {
+            if (!item.path("label").asText("").trim().isBlank() && isValidHttpUrl(item.path("url").asText(""))) {
                 return true;
             }
         }
         return false;
+    }
+
+    private boolean isValidHttpUrl(String value) {
+        try {
+            var uri = URI.create(value.trim());
+            return ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
+                    && uri.getHost() != null;
+        } catch (IllegalArgumentException exception) {
+            return false;
+        }
     }
 
     private boolean tableHasRows(JsonNode rows) {

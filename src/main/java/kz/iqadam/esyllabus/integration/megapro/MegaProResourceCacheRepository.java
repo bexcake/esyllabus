@@ -10,5 +10,7 @@ public interface MegaProResourceCacheRepository extends JpaRepository<MegaProRes
 
     Optional<MegaProResourceCacheEntity> findByExternalId(String externalId);
 
+    List<MegaProResourceCacheEntity> findByExternalIdStartingWith(String prefix);
+
     void deleteByCourseId(String courseId);
 }

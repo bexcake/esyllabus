@@ -43,7 +43,7 @@
 | Colleagues approve | After all approvals status `PENDING_DIRECTOR_REVIEW`. |
 | Director approve | Status `PUBLISHED`. |
 | Director return for fix | Status back to `DRAFT`, comment saved. |
-| PDF export | Downloads valid PDF. |
+| PDF export | `language=ru`, `language=kk` и `language=en` скачивают валидный PDF с локализованными заголовками и содержимым. |
 
 ## 5. Library workflow
 
@@ -76,4 +76,3 @@
 | Secrets are not stored in Git | No real passwords/JWT secrets in repo. |
 | Reverse proxy/HTTPS planned | `TODO` by infrastructure team. |
 | Monitoring healthcheck planned | `TODO` by infrastructure team. |
-

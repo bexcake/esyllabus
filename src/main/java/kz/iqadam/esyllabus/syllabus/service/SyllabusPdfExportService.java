@@ -13,6 +13,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import kz.iqadam.esyllabus.directory.service.DirectoryService;
 import kz.iqadam.esyllabus.security.CurrentUser;
@@ -24,7 +25,6 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class SyllabusPdfExportService {
 
-    private static final String NOT_PROVIDED = "Not provided.";
     private static final String OFFICIAL_LOGO_SVG = loadOfficialLogo();
     private static final DateTimeFormatter APPROVAL_DATE = DateTimeFormatter.ofPattern("dd.MM.yyyy")
             .withZone(ZoneId.of("Asia/Almaty"));
@@ -38,8 +38,13 @@ public class SyllabusPdfExportService {
     }
 
     public byte[] exportSyllabus(CurrentUser user, String syllabusId) {
+        return exportSyllabus(user, syllabusId, "en");
+    }
+
+    public byte[] exportSyllabus(CurrentUser user, String syllabusId, String languageCode) {
         SyllabusResponse syllabus = syllabusService.getSyllabus(user, syllabusId);
-        var html = buildHtml(syllabus);
+        var language = ExportLanguage.from(languageCode);
+        var html = buildHtml(syllabus, language);
 
         try (var output = new ByteArrayOutputStream()) {
             var builder = new PdfRendererBuilder();
@@ -55,13 +60,13 @@ public class SyllabusPdfExportService {
         }
     }
 
-    private String buildHtml(SyllabusResponse syllabus) {
+    private String buildHtml(SyllabusResponse syllabus, ExportLanguage language) {
         var content = syllabus.content();
         var html = new StringBuilder(32_000);
 
-        html.append("""
+        var documentStart = """
                 <!DOCTYPE html>
-                <html>
+                <html lang="__LANG__">
                 <head>
                     <meta charset="UTF-8" />
                     <style>
@@ -69,7 +74,7 @@ public class SyllabusPdfExportService {
                             size: A4;
                             margin: 15mm 13mm 14mm 13mm;
                             @bottom-center {
-                                content: "Page " counter(page) " of " counter(pages);
+                                content: "__PAGE__ " counter(page) " __OF__ " counter(pages);
                                 font-family: "DejaVu Serif", "Times New Roman", serif;
                                 font-size: 8pt;
                                 color: #444;
@@ -140,14 +145,18 @@ public class SyllabusPdfExportService {
                     </style>
                 </head>
                 <body>
-                """);
+                """
+                .replace("__LANG__", language.code)
+                .replace("__PAGE__", language.text("Страница", "Бет", "Page"))
+                .replace("__OF__", language.text("из", "/", "of"));
+        html.append(documentStart);
 
-        appendHeader(html, syllabus, content, directorDisplayName(syllabus, content));
-        appendGeneralInformation(html, syllabus, content);
-        appendCourseOutcomes(html, content);
-        appendAbbreviations(html, content.path("abbreviations"));
-        appendSchedule(html, content);
-        appendCustomSections(html, content);
+        appendHeader(html, syllabus, content, directorDisplayName(syllabus, content), language);
+        appendGeneralInformation(html, syllabus, content, language);
+        appendCourseOutcomes(html, content, language);
+        appendAbbreviations(html, content.path("abbreviations"), language);
+        appendSchedule(html, content, language);
+        appendCustomSections(html, content, language);
 
         html.append("""
                 </body>
@@ -156,7 +165,13 @@ public class SyllabusPdfExportService {
         return html.toString();
     }
 
-    private void appendHeader(StringBuilder html, SyllabusResponse syllabus, JsonNode content, String directorName) {
+    private void appendHeader(
+            StringBuilder html,
+            SyllabusResponse syllabus,
+            JsonNode content,
+            String directorName,
+            ExportLanguage language
+    ) {
         var published = "Published".equalsIgnoreCase(syllabus.status());
         html.append("""
                 <div class="topline"></div>
@@ -168,10 +183,14 @@ public class SyllabusPdfExportService {
                     </div>
                     <div class="approval">
                 """);
-        html.append(published ? "<strong>&#171;Approved&#187;</strong><br />" : "<strong>&#171;For approval&#187;</strong><br />");
-        html.append(escape(approvalRole(directorName))).append("<br />");
+        html.append(published
+                ? "<strong>&#171;" + escape(language.text("Утверждено", "Бекітілді", "Approved")) + "&#187;</strong><br />"
+                : "<strong>&#171;" + escape(language.text("На утверждение", "Бекітуге", "For approval")) + "&#187;</strong><br />");
+        html.append(escape(approvalRole(directorName, language))).append("<br />");
         if (published && syllabus.updatedAt() != null) {
-            html.append("<div class=\"signature-line\"></div><span class=\"small\">Approved electronically</span><br />")
+            html.append("<div class=\"signature-line\"></div><span class=\"small\">")
+                    .append(escape(language.text("Утверждено электронной подписью", "Электрондық түрде бекітілді", "Approved electronically")))
+                    .append("</span><br />")
                     .append(escape(APPROVAL_DATE.format(syllabus.updatedAt())));
         } else {
             html.append("<div class=\"signature-line\"></div>&#171;____&#187; __________ 20____");
@@ -180,8 +199,9 @@ public class SyllabusPdfExportService {
                     </div>
                 </div>
                 <div class="title">
-                    <h1>Syllabus</h1>
-                    <h2>Academic Year&#160;""");
+                    <h1>""");
+        html.append(escape(language.text("Силлабус", "Силлабус", "Syllabus")));
+        html.append("</h1><h2>").append(escape(language.text("Академический год", "Академиялық жыл", "Academic Year"))).append("&#160;");
         html.append(escape(text(content, "academicYear", "20__ - 20__")));
         html.append("""
                     </h2>
@@ -189,71 +209,110 @@ public class SyllabusPdfExportService {
                 """);
     }
 
-    private void appendGeneralInformation(StringBuilder html, SyllabusResponse syllabus, JsonNode content) {
+    private void appendGeneralInformation(
+            StringBuilder html,
+            SyllabusResponse syllabus,
+            JsonNode content,
+            ExportLanguage language
+    ) {
         html.append("""
                 <table class="syllabus-table">
                     <colgroup>
                         <col class="label" />
                         <col class="value" />
                     </colgroup>
-                    <thead><tr><th colspan="2" class="section-title">1. General information</th></tr></thead>
+                    <thead><tr><th colspan="2" class="section-title">__SECTION__</th></tr></thead>
                     <tbody>
-                """);
-        appendRow(html, "Course Code", text(content, "code", ""));
-        appendRow(html, "Course Title", text(content, "title", syllabus.id()));
-        appendRow(html, "Degree Cycle (Level)/<br />Major / Relation to curriculum", degreeAndProgram(content));
-        appendRow(html, "Year, trimester", yearAndTrimester(content));
-        appendRow(html, "Language of Instruction:", text(content, "languageOfInstruction", ""));
-        appendRow(html, "Lecturer(s)/ Instructors/<br />Instructor Contact Information", instructors(content.path("instructors"), syllabus.ownerEmail()));
-        appendRow(html, "Number of Credits", numberText(content.path("credits"), "0"));
-        appendRowHtml(html, "Workload of<br />course components and<br />credits per trimester", workloadTable(content.path("workload"), content.path("credits")));
-        appendRow(html, "Prerequisites", text(content, "prerequisites", ""));
-        appendRow(html, "Post requisites", firstNonBlank(text(content, "postrequisites", ""), text(content, "post requisites", "")));
+                """.replace("__SECTION__", escape(language.text(
+                "1. Общая информация",
+                "1. Жалпы ақпарат",
+                "1. General information"
+        ))));
+        appendRow(html, language.text("Код дисциплины", "Пән коды", "Course Code"), text(content, "code", ""), language);
+        appendRow(html, language.text("Название дисциплины", "Пән атауы", "Course Title"), localizedText(content, language, "title", syllabus.id()), language);
+        appendRow(html, language.text(
+                "Уровень образования /<br />образовательная программа / место в учебном плане",
+                "Білім деңгейі /<br />білім беру бағдарламасы / оқу жоспарындағы орны",
+                "Degree Cycle (Level)/<br />Major / Relation to curriculum"
+        ), degreeAndProgram(content, language), language);
+        appendRow(html, language.text("Курс, триместр", "Курс, триместр", "Year, trimester"), yearAndTrimester(content, language), language);
+        appendRow(html, language.text("Язык обучения", "Оқыту тілі", "Language of Instruction"), directoryValue(text(content, "languageOfInstruction", ""), language), language);
+        appendRow(html, language.text(
+                "Лектор(ы) / преподаватель(и) /<br />контактная информация",
+                "Лектор(лар) / оқытушы(лар) /<br />байланыс ақпараты",
+                "Lecturer(s) / Instructors /<br />Instructor Contact Information"
+        ), instructors(content.path("instructors"), syllabus.ownerEmail()), language);
+        appendRow(html, language.text("Количество кредитов", "Кредит саны", "Number of Credits"), numberText(content.path("credits"), "0"), language);
+        appendRowHtml(html, language.text(
+                "Трудоемкость компонентов курса<br />и кредитов за триместр",
+                "Курс компоненттерінің жүктемесі<br />және триместр кредиттері",
+                "Workload of course components<br />and credits per trimester"
+        ), workloadTable(content.path("workload"), content.path("credits"), language));
+        appendRow(html, language.text("Пререквизиты", "Пререквизиттер", "Prerequisites"), localizedText(content, language, "prerequisites", ""), language);
+        appendRow(html, language.text("Постреквизиты", "Постреквизиттер", "Post requisites"), firstNonBlank(
+                localizedText(content, language, "postrequisites", ""),
+                text(content, "post requisites", "")
+        ), language);
         html.append("</tbody></table>");
     }
 
-    private void appendCourseOutcomes(StringBuilder html, JsonNode content) {
+    private void appendCourseOutcomes(StringBuilder html, JsonNode content, ExportLanguage language) {
         html.append("""
                 <table class="syllabus-table">
                     <colgroup>
                         <col class="numbered-label" />
                         <col class="value" />
                     </colgroup>
-                    <thead><tr><th colspan="2" class="section-title">2. Goals, objectives and learning outcomes of the course</th></tr></thead>
+                    <thead><tr><th colspan="2" class="section-title">__SECTION__</th></tr></thead>
                     <tbody>
-                """);
-        appendNumberedRow(html, "1.", "Course<br />Overview/Description", renderText(text(content, "overview", "")));
-        appendNumberedRow(html, "2.", "Course Learning Goals", renderList(content.path("goals"), NOT_PROVIDED));
-        appendNumberedRow(html, "3.", "Course Learning Outcomes", renderList(content.path("learningOutcomes"), NOT_PROVIDED));
-        appendNumberedRow(html, "4.", "Methods/forms of<br />teaching", renderList(content.path("teachingMethods"), defaultTeachingMethods()));
-        appendNumberedRow(html, "5.", "Coursework and<br />Grading Scheme", renderGradingSchema(content.path("gradingSchema")));
-        appendNumberedRow(html, "6.", "Academic Integrity", renderText(firstNonBlank(
-                text(content, "academicIntegrity", ""),
-                defaultAcademicIntegrity()
-        )));
-        appendNumberedRow(html, "7.", "Learning resources:", renderResources(content.path("resources")));
-        appendNumberedRow(html, "8.", "Technology employed:", renderList(content.path("technologyEmployed"), "Learning Management System: Moodle (moodle.astanait.edu.kz)."));
-        appendNumberedRow(html, "9.", "Course Policies", renderCoursePolicies(content.path("coursePolicies")));
-        appendNumberedRow(html, "10.", "Course Schedule", renderText("See the Course Schedule section below."));
-        appendNumberedRow(html, "11.", "Syllabus Inclusion<br />Statements", renderText(firstNonBlank(
-                text(content, "inclusionStatements", ""),
-                defaultInclusionStatements()
-        )));
+                """.replace("__SECTION__", escape(language.text(
+                "2. Цель, задачи и результаты обучения по дисциплине",
+                "2. Пәннің мақсаты, міндеттері және оқу нәтижелері",
+                "2. Goals, objectives and learning outcomes of the course"
+        ))));
+        appendNumberedRow(html, "1.", language.text("Описание дисциплины", "Пән сипаттамасы", "Course Overview / Description"), renderText(localizedText(content, language, "overview", ""), language));
+        appendNumberedRow(html, "2.", language.text("Цели обучения", "Оқу мақсаттары", "Course Learning Goals"), renderList(localizedNode(content, language, "goals"), language.notProvided(), language));
+        appendNumberedRow(html, "3.", language.text("Результаты обучения", "Оқу нәтижелері", "Course Learning Outcomes"), renderList(localizedNode(content, language, "learningOutcomes"), language.notProvided(), language));
+        appendNumberedRow(html, "4.", language.text("Методы и формы обучения", "Оқыту әдістері мен нысандары", "Methods / forms of teaching"), renderList(localizedNode(content, language, "teachingMethods"), defaultTeachingMethods(language), language));
+        appendNumberedRow(html, "5.", language.text("Задания и система оценивания", "Тапсырмалар және бағалау жүйесі", "Coursework and Grading Scheme"), renderGradingSchema(content.path("gradingSchema"), language));
+        appendNumberedRow(html, "6.", language.text("Академическая честность", "Академиялық адалдық", "Academic Integrity"), renderText(firstNonBlank(
+                localizedText(content, language, "academicIntegrity", ""),
+                defaultAcademicIntegrity(language)
+        ), language));
+        appendNumberedRow(html, "7.", language.text("Учебные ресурсы", "Оқу ресурстары", "Learning resources"), renderResources(content.path("resources"), language));
+        appendNumberedRow(html, "8.", language.text("Используемые технологии", "Қолданылатын технологиялар", "Technology employed"), renderList(
+                localizedNode(content, language, "technologyEmployed"),
+                language.text("Система управления обучением: Moodle (moodle.astanait.edu.kz).", "Оқытуды басқару жүйесі: Moodle (moodle.astanait.edu.kz).", "Learning Management System: Moodle (moodle.astanait.edu.kz)."),
+                language
+        ));
+        appendNumberedRow(html, "9.", language.text("Политики дисциплины", "Пән саясаты", "Course Policies"), renderCoursePolicies(content, language));
+        appendNumberedRow(html, "10.", language.text("Расписание дисциплины", "Пән кестесі", "Course Schedule"), renderText(language.text(
+                "См. раздел «Расписание дисциплины» ниже.",
+                "Төмендегі «Пән кестесі» бөлімін қараңыз.",
+                "See the Course Schedule section below."
+        ), language));
+        appendNumberedRow(html, "11.", language.text("Инклюзивность", "Инклюзивтілік қағидалары", "Syllabus Inclusion Statements"), renderText(firstNonBlank(
+                localizedText(content, language, "inclusionStatements", ""),
+                defaultInclusionStatements(language)
+        ), language));
         html.append("</tbody></table>");
     }
 
-    private void appendAbbreviations(StringBuilder html, JsonNode abbreviations) {
+    private void appendAbbreviations(StringBuilder html, JsonNode abbreviations, ExportLanguage language) {
         if (!abbreviations.isArray() || abbreviations.isEmpty()) {
             return;
         }
         html.append("""
                 <table class="syllabus-table abbreviations-table">
                     <thead>
-                        <tr><th colspan="3" class="section-title">3.1 Abbreviations</th></tr>
-                        <tr><th class="center">#</th><th>Abbreviation</th><th>Meaning</th></tr>
+                        <tr><th colspan="3" class="section-title">__SECTION__</th></tr>
+                        <tr><th class="center">#</th><th>__ABBREVIATION__</th><th>__MEANING__</th></tr>
                     </thead>
                     <tbody>
-                """);
+                """
+                .replace("__SECTION__", escape(language.text("3.1 Сокращения", "3.1 Қысқартулар", "3.1 Abbreviations")))
+                .replace("__ABBREVIATION__", escape(language.text("Сокращение", "Қысқарту", "Abbreviation")))
+                .replace("__MEANING__", escape(language.text("Расшифровка", "Мағынасы", "Meaning"))));
         var index = 1;
         for (var item : abbreviations) {
             html.append("<tr><td class=\"center\">").append(index++).append("</td><td>")
@@ -265,7 +324,7 @@ public class SyllabusPdfExportService {
         html.append("</tbody></table>");
     }
 
-    private void appendSchedule(StringBuilder html, JsonNode content) {
+    private void appendSchedule(StringBuilder html, JsonNode content, ExportLanguage language) {
         var weeklyPlan = content.path("weeklyPlan");
         var detailedPlan = content.path("detailedPlan");
 
@@ -276,18 +335,25 @@ public class SyllabusPdfExportService {
         html.append("""
                 <table class="syllabus-table schedule-table">
                     <thead>
-                        <tr><th colspan="6" class="section-title">3.2 Course Schedule</th></tr>
+                        <tr><th colspan="6" class="section-title">__SECTION__</th></tr>
                         <tr>
-                            <th class="center">Week</th>
-                            <th>Topic</th>
-                            <th>Lecture / Theory</th>
-                            <th>Practice / Lab</th>
-                            <th>Independent work</th>
-                            <th>Assessment / Resources</th>
+                            <th class="center">__WEEK__</th>
+                            <th>__TOPIC__</th>
+                            <th>__LECTURE__</th>
+                            <th>__PRACTICE__</th>
+                            <th>__INDEPENDENT__</th>
+                            <th>__ASSESSMENT__</th>
                         </tr>
                     </thead>
                     <tbody>
-                """);
+                """
+                .replace("__SECTION__", escape(language.text("3.2 Расписание дисциплины", "3.2 Пән кестесі", "3.2 Course Schedule")))
+                .replace("__WEEK__", escape(language.text("Неделя", "Апта", "Week")))
+                .replace("__TOPIC__", escape(language.text("Тема", "Тақырып", "Topic")))
+                .replace("__LECTURE__", escape(language.text("Лекция / теория", "Дәріс / теория", "Lecture / Theory")))
+                .replace("__PRACTICE__", escape(language.text("Практика / лабораторная", "Практика / зертхана", "Practice / Lab")))
+                .replace("__INDEPENDENT__", escape(language.text("Самостоятельная работа", "Өзіндік жұмыс", "Independent work")))
+                .replace("__ASSESSMENT__", escape(language.text("Оценивание / ресурсы", "Бағалау / ресурстар", "Assessment / Resources"))));
 
         var rowCount = Math.max(weeklyPlan.isArray() ? weeklyPlan.size() : 0, detailedPlan.isArray() ? detailedPlan.size() : 0);
         for (var index = 0; index < rowCount; index++) {
@@ -299,22 +365,22 @@ public class SyllabusPdfExportService {
                             firstField(detailedItem, "week"),
                             String.valueOf(index + 1)
                     ))).append("</td>")
-                    .append("<td>").append(renderMergedCell(weeklyItem, detailedItem, "topic", "module", "section", "title")).append("</td>")
-                    .append("<td>").append(renderMergedCell(detailedItem, weeklyItem, "lectureTopics", "lecture", "theory", "description")).append("</td>")
-                    .append("<td>").append(renderMergedCell(detailedItem, weeklyItem, "practiceTopics", "practice", "labTopics", "laboratory", "seminar")).append("</td>")
-                    .append("<td>").append(renderMergedCell(detailedItem, weeklyItem, "iass", "sis", "independentWork", "homework")).append("</td>")
-                    .append("<td>").append(renderMergedCell(detailedItem, weeklyItem, "assessment", "resources", "reading", "deliverables")).append("</td>")
+                    .append("<td>").append(renderMergedCell(weeklyItem, detailedItem, language, "topic", "module", "section", "title")).append("</td>")
+                    .append("<td>").append(renderMergedCell(detailedItem, weeklyItem, language, "lectureTopics", "lecture", "theory", "description")).append("</td>")
+                    .append("<td>").append(renderMergedCell(detailedItem, weeklyItem, language, "practiceTopics", "practice", "labTopics", "laboratory", "seminar")).append("</td>")
+                    .append("<td>").append(renderMergedCell(detailedItem, weeklyItem, language, "iass", "sis", "independentWork", "homework")).append("</td>")
+                    .append("<td>").append(renderMergedCell(detailedItem, weeklyItem, language, "assessment", "resources", "reading", "deliverables")).append("</td>")
                     .append("</tr>");
         }
         html.append("</tbody></table>");
     }
 
-    private void appendCustomSections(StringBuilder html, JsonNode content) {
-        appendSectionCollection(html, "Additional Sections", content.path("optionalSections"));
-        appendSectionCollection(html, "Custom Sections", content.path("customSections"));
+    private void appendCustomSections(StringBuilder html, JsonNode content, ExportLanguage language) {
+        appendSectionCollection(html, language.text("Дополнительные разделы", "Қосымша бөлімдер", "Additional Sections"), content.path("optionalSections"), language);
+        appendSectionCollection(html, language.text("Пользовательские разделы", "Пайдаланушы бөлімдері", "Custom Sections"), content.path("customSections"), language);
     }
 
-    private void appendSectionCollection(StringBuilder html, String title, JsonNode sections) {
+    private void appendSectionCollection(StringBuilder html, String title, JsonNode sections, ExportLanguage language) {
         if (!sections.isArray() || sections.isEmpty()) {
             return;
         }
@@ -324,27 +390,27 @@ public class SyllabusPdfExportService {
         for (var section : sections) {
             appendRowHtml(
                     html,
-                    escape(firstNonBlank(field(section, "title"), field(section, "name"), "Section")),
-                    renderSectionContent(section)
+                    escape(firstNonBlank(field(section, "title"), field(section, "name"), language.text("Раздел", "Бөлім", "Section"))),
+                    renderSectionContent(section, language)
             );
         }
         html.append("</tbody></table>");
     }
 
-    private String workloadTable(JsonNode workload, JsonNode creditsNode) {
+    private String workloadTable(JsonNode workload, JsonNode creditsNode, ExportLanguage language) {
         return """
                 <table class="nested">
                     <tr>
-                        <th rowspan="2">ECTS<br />credits</th>
-                        <th colspan="3">Contact hours</th>
+                        <th rowspan="2">__ECTS__</th>
+                        <th colspan="3">__CONTACT__</th>
                         <th rowspan="2">IASS</th>
                         <th rowspan="2">SIS</th>
-                        <th rowspan="2">Total hours</th>
+                        <th rowspan="2">__TOTAL__</th>
                     </tr>
                     <tr>
-                        <th>Lectures</th>
-                        <th>Practice<br />sessions</th>
-                        <th>Laboratory<br />work</th>
+                        <th>__LECTURES__</th>
+                        <th>__PRACTICE__</th>
+                        <th>__LAB__</th>
                     </tr>
                     <tr>
                         <td class="center">%s</td>
@@ -356,7 +422,14 @@ public class SyllabusPdfExportService {
                         <td class="center">%s</td>
                     </tr>
                 </table>
-                """.formatted(
+                """
+                .replace("__ECTS__", language.text("Кредиты<br />ECTS", "ECTS<br />кредиттері", "ECTS<br />credits"))
+                .replace("__CONTACT__", language.text("Контактные часы", "Байланыс сағаттары", "Contact hours"))
+                .replace("__TOTAL__", language.text("Всего часов", "Жалпы сағат", "Total hours"))
+                .replace("__LECTURES__", language.text("Лекции", "Дәрістер", "Lectures"))
+                .replace("__PRACTICE__", language.text("Практические<br />занятия", "Практикалық<br />сабақтар", "Practice<br />sessions"))
+                .replace("__LAB__", language.text("Лабораторные<br />работы", "Зертханалық<br />жұмыстар", "Laboratory<br />work"))
+                .formatted(
                 escape(numberText(creditsNode, "0")),
                 escape(numberText(workload.path("lecturesHours"), "0")),
                 escape(numberText(workload.path("practiceHours"), "0")),
@@ -367,9 +440,13 @@ public class SyllabusPdfExportService {
         );
     }
 
-    private String renderGradingSchema(JsonNode gradingSchema) {
+    private String renderGradingSchema(JsonNode gradingSchema, ExportLanguage language) {
         if (!gradingSchema.isArray() || gradingSchema.isEmpty()) {
-            return renderText("See the assessment rules and assignments published in Moodle.");
+            return renderText(language.text(
+                    "Правила оценивания и задания опубликованы в Moodle.",
+                    "Бағалау ережелері мен тапсырмалар Moodle жүйесінде жарияланған.",
+                    "See the assessment rules and assignments published in Moodle."
+            ), language);
         }
 
         var structured = false;
@@ -380,66 +457,87 @@ public class SyllabusPdfExportService {
             }
         }
         if (!structured) {
-            return renderList(gradingSchema, NOT_PROVIDED);
+            return renderList(gradingSchema, language.notProvided(), language);
         }
 
         var html = new StringBuilder("""
                 <table class="nested">
-                    <tr><th>#</th><th>Assessment</th><th>Weight</th><th>Description</th></tr>
-                """);
+                    <tr><th>#</th><th>__ASSESSMENT__</th><th>__WEIGHT__</th><th>__DESCRIPTION__</th></tr>
+                """
+                .replace("__ASSESSMENT__", escape(language.text("Оценивание", "Бағалау", "Assessment")))
+                .replace("__WEIGHT__", escape(language.text("Вес", "Үлес", "Weight")))
+                .replace("__DESCRIPTION__", escape(language.text("Описание", "Сипаттама", "Description"))));
         var index = 1;
         for (var item : gradingSchema) {
             html.append("<tr><td class=\"center\">").append(index++).append("</td><td>")
-                    .append(escape(firstNonBlank(field(item, "name"), field(item, "title"), "Assessment")))
+                    .append(escape(firstNonBlank(field(item, "name"), field(item, "title"), language.text("Оценивание", "Бағалау", "Assessment"))))
                     .append("</td><td class=\"center\">")
                     .append(escape(weight(item.path("weight"))))
                     .append("</td><td>")
-                    .append(renderText(firstNonBlank(field(item, "description"), field(item, "notes"), "")))
+                    .append(renderText(firstNonBlank(field(item, "description"), field(item, "notes"), ""), language))
                     .append("</td></tr>");
         }
         html.append("</table>");
         return html.toString();
     }
 
-    private String renderResources(JsonNode resources) {
+    private String renderResources(JsonNode resources, ExportLanguage language) {
         if (!resources.isArray() || resources.isEmpty()) {
-            return renderText("Learning resources are provided by the instructor through Moodle and the university library.");
+            return renderText(language.text(
+                    "Учебные ресурсы предоставляются преподавателем через Moodle и библиотеку университета.",
+                    "Оқу ресурстарын оқытушы Moodle және университет кітапханасы арқылы ұсынады.",
+                    "Learning resources are provided by the instructor through Moodle and the university library."
+            ), language);
         }
 
         var html = new StringBuilder("""
                 <table class="nested">
                     <tr>
                         <th>#</th>
-                        <th>Title</th>
-                        <th>Author</th>
-                        <th>Year</th>
-                        <th>Type</th>
+                        <th>__TITLE__</th>
+                        <th>__AUTHOR__</th>
+                        <th>__YEAR__</th>
+                        <th>__TYPE__</th>
                     </tr>
-                """);
+                """
+                .replace("__TITLE__", escape(language.text("Название", "Атауы", "Title")))
+                .replace("__AUTHOR__", escape(language.text("Автор", "Автор", "Author")))
+                .replace("__YEAR__", escape(language.text("Год", "Жыл", "Year")))
+                .replace("__TYPE__", escape(language.text("Тип", "Түрі", "Type"))));
         var index = 1;
         for (var item : resources) {
             html.append("<tr><td class=\"center\">").append(index++).append("</td><td>")
-                    .append(resourceTitle(item))
+                    .append(resourceTitle(item, language))
                     .append("</td><td>")
                     .append(escape(field(item, "author")))
                     .append("</td><td class=\"center\">")
                     .append(escape(firstNonBlank(field(item, "year"), field(item, "publicationYear"))))
                     .append("</td><td>")
-                    .append(escape(firstNonBlank(field(item, "type"), item.path("isRequired").asBoolean(false) ? "Main" : "Additional")))
+                    .append(escape(firstNonBlank(field(item, "type"), item.path("isRequired").asBoolean(false)
+                            ? language.text("Основной", "Негізгі", "Main")
+                            : language.text("Дополнительный", "Қосымша", "Additional"))))
                     .append("</td></tr>");
         }
         html.append("</table>");
         return html.toString();
     }
 
-    private String renderCoursePolicies(JsonNode policies) {
+    private String renderCoursePolicies(JsonNode content, ExportLanguage language) {
+        var policies = localizedNode(content, language, "coursePolicies");
         var rows = new ArrayList<String>();
-        addPolicy(rows, "Attendance", firstNonBlank(field(policies, "attendance"), defaultAttendancePolicy()));
-        addPolicy(rows, "Late submissions", firstNonBlank(field(policies, "lateSubmissions"), defaultLateSubmissionPolicy()));
-        addPolicy(rows, "Attestation I and II", firstNonBlank(field(policies, "examsAttestation"), defaultExamPolicy()));
-        addPolicy(rows, "Classroom behavior", firstNonBlank(field(policies, "classroomBehavior"), defaultClassroomPolicy()));
-        addPolicy(rows, "Communication", firstNonBlank(field(policies, "communicationPolicy"), "Students are encouraged to contact the instructor by email or during office hours."));
-        addPolicy(rows, "Other policies", field(policies, "otherPolicies"));
+        addPolicy(rows, language.text("Посещаемость", "Қатысу", "Attendance"), firstNonBlank(field(policies, "attendance"), defaultAttendancePolicy(language)));
+        addPolicy(rows, language.text("Поздняя сдача", "Кеш тапсыру", "Late submissions"), firstNonBlank(field(policies, "lateSubmissions"), defaultLateSubmissionPolicy(language)));
+        addPolicy(rows, language.text("Аттестации I и II", "I және II аттестаттау", "Attestation I and II"), firstNonBlank(field(policies, "examsAttestation"), defaultExamPolicy(language)));
+        addPolicy(rows, language.text("Поведение на занятиях", "Сабақтағы тәртіп", "Classroom behavior"), firstNonBlank(field(policies, "classroomBehavior"), defaultClassroomPolicy(language)));
+        addPolicy(rows, language.text("Коммуникация", "Байланыс", "Communication"), firstNonBlank(
+                field(policies, "communicationPolicy"),
+                language.text(
+                        "Студентам рекомендуется обращаться к преподавателю по электронной почте или в часы консультаций.",
+                        "Студенттерге оқытушымен электрондық пошта немесе кеңес беру сағаттары арқылы байланысу ұсынылады.",
+                        "Students are encouraged to contact the instructor by email or during office hours."
+                )
+        ));
+        addPolicy(rows, language.text("Другие правила", "Басқа ережелер", "Other policies"), field(policies, "otherPolicies"));
         return String.join("", rows);
     }
 
@@ -450,9 +548,9 @@ public class SyllabusPdfExportService {
         }
     }
 
-    private String renderList(JsonNode arrayNode, String fallback) {
+    private String renderList(JsonNode arrayNode, String fallback, ExportLanguage language) {
         if (!arrayNode.isArray() || arrayNode.isEmpty()) {
-            return renderText(fallback);
+            return renderText(fallback, language);
         }
         var rows = new ArrayList<String>();
         for (var item : arrayNode) {
@@ -461,13 +559,13 @@ public class SyllabusPdfExportService {
                 rows.add("<li>" + inlineText(text) + "</li>");
             }
         }
-        return rows.isEmpty() ? renderText(fallback) : "<ul>" + String.join("", rows) + "</ul>";
+        return rows.isEmpty() ? renderText(fallback, language) : "<ul>" + String.join("", rows) + "</ul>";
     }
 
-    private String renderText(String value) {
+    private String renderText(String value, ExportLanguage language) {
         var normalized = normalized(stripHtml(value));
         if (normalized == null) {
-            return "<p>" + NOT_PROVIDED + "</p>";
+            return "<p>" + escape(language.notProvided()) + "</p>";
         }
         var paragraphs = new ArrayList<String>();
         for (var line : normalized.split("\\R+")) {
@@ -476,31 +574,31 @@ public class SyllabusPdfExportService {
                 paragraphs.add("<p>" + inlineText(item) + "</p>");
             }
         }
-        return paragraphs.isEmpty() ? "<p>" + NOT_PROVIDED + "</p>" : String.join("", paragraphs);
+        return paragraphs.isEmpty() ? "<p>" + escape(language.notProvided()) + "</p>" : String.join("", paragraphs);
     }
 
-    private String renderMergedCell(JsonNode primary, JsonNode secondary, String... fields) {
-        return renderText(firstNonBlank(firstField(primary, fields), firstField(secondary, fields)));
+    private String renderMergedCell(JsonNode primary, JsonNode secondary, ExportLanguage language, String... fields) {
+        return renderText(firstNonBlank(firstField(primary, fields), firstField(secondary, fields)), language);
     }
 
-    private String renderSectionContent(JsonNode section) {
+    private String renderSectionContent(JsonNode section, ExportLanguage language) {
         if (!section.isObject()) {
-            return renderText(itemText(section));
+            return renderText(itemText(section), language);
         }
         var items = section.path("items");
         if (items.isArray() && !items.isEmpty()) {
-            return renderList(items, NOT_PROVIDED);
+            return renderList(items, language.notProvided(), language);
         }
 
         var content = section.path("content");
         if (content.isObject()) {
             return switch (field(content, "kind")) {
-                case "richText" -> renderText(field(content, "html"));
-                case "links" -> renderLinks(content.path("items"));
-                case "table" -> renderAdditionalTable(content);
-                case "list" -> renderList(content.path("items"), NOT_PROVIDED);
-                case "structured" -> renderStructuredContent(content);
-                default -> renderText(itemText(content));
+                case "richText" -> renderText(field(content, "html"), language);
+                case "links" -> renderLinks(content.path("items"), language);
+                case "table" -> renderAdditionalTable(content, language);
+                case "list" -> renderList(content.path("items"), language.notProvided(), language);
+                case "structured" -> renderStructuredContent(content, language);
+                default -> renderText(itemText(content), language);
             };
         }
         return renderText(firstNonBlank(
@@ -508,12 +606,12 @@ public class SyllabusPdfExportService {
                 field(section, "description"),
                 field(section, "text"),
                 field(section, "value")
-        ));
+        ), language);
     }
 
-    private String renderLinks(JsonNode links) {
+    private String renderLinks(JsonNode links, ExportLanguage language) {
         if (!links.isArray() || links.isEmpty()) {
-            return renderText(NOT_PROVIDED);
+            return renderText(language.notProvided(), language);
         }
         var rows = new ArrayList<String>();
         for (var link : links) {
@@ -524,13 +622,13 @@ public class SyllabusPdfExportService {
                 rows.add("<li>" + inlineText(value) + "</li>");
             }
         }
-        return rows.isEmpty() ? renderText(NOT_PROVIDED) : "<ul>" + String.join("", rows) + "</ul>";
+        return rows.isEmpty() ? renderText(language.notProvided(), language) : "<ul>" + String.join("", rows) + "</ul>";
     }
 
-    private String renderAdditionalTable(JsonNode content) {
+    private String renderAdditionalTable(JsonNode content, ExportLanguage language) {
         var rows = content.path("rows");
         if (!rows.isArray() || rows.isEmpty()) {
-            return renderText(NOT_PROVIDED);
+            return renderText(language.notProvided(), language);
         }
 
         var headers = content.path("columns");
@@ -556,18 +654,18 @@ public class SyllabusPdfExportService {
             }
             html.append("<tr>");
             for (var cell : row) {
-                html.append("<td>").append(renderText(itemText(cell))).append("</td>");
+                html.append("<td>").append(renderText(itemText(cell), language)).append("</td>");
             }
             html.append("</tr>");
         }
         return html.append("</table>").toString();
     }
 
-    private String renderStructuredContent(JsonNode content) {
+    private String renderStructuredContent(JsonNode content, ExportLanguage language) {
         var html = new StringBuilder();
         var intro = normalized(field(content, "intro"));
         if (intro != null) {
-            html.append(renderText(intro));
+            html.append(renderText(intro, language));
         }
         var blocks = content.path("blocks");
         if (blocks.isArray()) {
@@ -578,28 +676,28 @@ public class SyllabusPdfExportService {
                     html.append("<p><strong>").append(escape(heading)).append("</strong></p>");
                 }
                 if (body != null) {
-                    html.append(renderText(body));
+                    html.append(renderText(body, language));
                 }
             }
         }
-        return html.isEmpty() ? renderText(NOT_PROVIDED) : html.toString();
+        return html.isEmpty() ? renderText(language.notProvided(), language) : html.toString();
     }
 
-    private String resourceTitle(JsonNode item) {
-        var title = firstNonBlank(field(item, "title"), field(item, "name"), NOT_PROVIDED);
+    private String resourceTitle(JsonNode item, ExportLanguage language) {
+        var title = firstNonBlank(field(item, "title"), field(item, "name"), language.notProvided());
         var details = new ArrayList<String>();
         addIfPresent(details, "ISBN", field(item, "isbn"));
-        addIfPresent(details, "Publisher", field(item, "publisher"));
+        addIfPresent(details, language.text("Издательство", "Баспасы", "Publisher"), field(item, "publisher"));
         addIfPresent(details, "URL", field(item, "url"));
-        addIfPresent(details, "Notes", field(item, "notes"));
+        addIfPresent(details, language.text("Примечания", "Ескертпелер", "Notes"), field(item, "notes"));
         if (details.isEmpty()) {
             return escape(title);
         }
         return escape(title) + "<br /><span class=\"small muted\">" + escape(String.join("; ", details)) + "</span>";
     }
 
-    private void appendRow(StringBuilder html, String label, String value) {
-        appendRowHtml(html, label, renderText(value));
+    private void appendRow(StringBuilder html, String label, String value, ExportLanguage language) {
+        appendRowHtml(html, label, renderText(value, language));
     }
 
     private void appendRowHtml(StringBuilder html, String label, String valueHtml) {
@@ -641,23 +739,29 @@ public class SyllabusPdfExportService {
         }
     }
 
-    private String approvalRole(String directorName) {
+    private String approvalRole(String directorName, ExportLanguage language) {
         var director = normalized(directorName);
-        return director == null ? "Director / Dean" : "By Director " + director;
+        return director == null
+                ? language.text("Директор школы / декан", "Мектеп директоры / декан", "Director / Dean")
+                : language.text("Директор школы: ", "Мектеп директоры: ", "By Director ") + director;
     }
 
-    private String degreeAndProgram(JsonNode content) {
+    private String degreeAndProgram(JsonNode content, ExportLanguage language) {
         return firstNonBlank(
+                joinNonBlank(
+                        directoryValue(text(content, "degreeLevel", ""), language),
+                        text(content, "program", ""),
+                        localizedText(content, language, "curriculumRelation", "")
+                ),
                 text(content, "degreeCycle", ""),
-                joinNonBlank(text(content, "degreeLevel", ""), text(content, "program", "")),
                 text(content, "program", "")
         );
     }
 
-    private String yearAndTrimester(JsonNode content) {
+    private String yearAndTrimester(JsonNode content, ExportLanguage language) {
         return joinNonBlank(
                 firstNonBlank(text(content, "year", ""), text(content, "courseYear", "")),
-                text(content, "trimester", "")
+                directoryValue(text(content, "trimester", ""), language)
         );
     }
 
@@ -716,6 +820,45 @@ public class SyllabusPdfExportService {
 
     private String text(JsonNode node, String field, String fallback) {
         return firstNonBlank(field(node, field), fallback);
+    }
+
+    private JsonNode localizedNode(JsonNode content, ExportLanguage language, String field) {
+        var translations = content.path("translations");
+        var translation = translations.path(language.code);
+        if (translation.isObject() && translation.has(field) && !translation.path(field).isNull()) {
+            return translation.path(field);
+        }
+        return content.path(field);
+    }
+
+    private String localizedText(JsonNode content, ExportLanguage language, String field, String fallback) {
+        return firstNonBlank(itemText(localizedNode(content, language, field)), fallback);
+    }
+
+    private String directoryValue(String value, ExportLanguage language) {
+        var normalized = normalized(value);
+        if (normalized == null) {
+            return "";
+        }
+        return switch (normalized.toLowerCase(Locale.ROOT)) {
+            case "bachelor" -> language.text("Бакалавриат", "Бакалавриат", "Bachelor");
+            case "master" -> language.text("Магистратура", "Магистратура", "Master");
+            case "phd" -> language.text("Докторантура PhD", "PhD докторантурасы", "PhD");
+            case "english" -> language.text("Английский", "Ағылшын тілі", "English");
+            case "russian" -> language.text("Русский", "Орыс тілі", "Russian");
+            case "kazakh" -> language.text("Казахский", "Қазақ тілі", "Kazakh");
+            case "autumn" -> language.text("Осенний триместр", "Күзгі триместр", "Autumn trimester");
+            case "spring" -> language.text("Весенний триместр", "Көктемгі триместр", "Spring trimester");
+            case "summer" -> language.text("Летний триместр", "Жазғы триместр", "Summer trimester");
+            default -> {
+                var term = normalized.toLowerCase(Locale.ROOT).matches("term\\s+\\d+")
+                        ? normalized.replaceFirst("(?i)term\\s+", "")
+                        : null;
+                yield term == null
+                        ? normalized
+                        : language.text("Триместр " + term, term + "-триместр", "Term " + term);
+            }
+        };
     }
 
     private String field(JsonNode node, String field) {
@@ -799,33 +942,96 @@ public class SyllabusPdfExportService {
         }
     }
 
-    private String defaultTeachingMethods() {
-        return "Lectures, practical sessions, group discussions, independent work and project-based learning.";
+    private String defaultTeachingMethods(ExportLanguage language) {
+        return language.text(
+                "Лекции, практические занятия, групповые обсуждения, самостоятельная работа и проектное обучение.",
+                "Дәрістер, практикалық сабақтар, топтық талқылаулар, өзіндік жұмыс және жобалық оқыту.",
+                "Lectures, practical sessions, group discussions, independent work and project-based learning."
+        );
     }
 
-    private String defaultAcademicIntegrity() {
-        return "Follow the Rules of Academic Integrity approved by the Scientific Council of LLP \"Astana IT University\". "
-                + "Students must complete assignments and exams independently, properly cite sources, and avoid plagiarism or unauthorized assistance.";
+    private String defaultAcademicIntegrity(ExportLanguage language) {
+        return language.text(
+                "Соблюдайте Правила академической честности, утвержденные Ученым советом ТОО «Astana IT University». Задания и экзамены выполняются самостоятельно; источники должны быть корректно указаны; плагиат и несанкционированная помощь запрещены.",
+                "«Astana IT University» ЖШС Ғылыми кеңесі бекіткен Академиялық адалдық қағидаларын сақтаңыз. Тапсырмалар мен емтихандар өз бетінше орындалады; дереккөздер дұрыс көрсетілуі тиіс; плагиат пен рұқсат етілмеген көмекке тыйым салынады.",
+                "Follow the Rules of Academic Integrity approved by the Scientific Council of LLP \"Astana IT University\". Students must complete assignments and exams independently, properly cite sources, and avoid plagiarism or unauthorized assistance."
+        );
     }
 
-    private String defaultAttendancePolicy() {
-        return "Attendance is compulsory. Students are normally required to achieve at least 70% attendance to be admitted to the final examination.";
+    private String defaultAttendancePolicy(ExportLanguage language) {
+        return language.text(
+                "Посещение занятий обязательно. Для допуска к итоговому экзамену обычно требуется не менее 70% посещаемости.",
+                "Сабаққа қатысу міндетті. Қорытынды емтиханға жіберілу үшін әдетте кемінде 70% қатысу талап етіледі.",
+                "Attendance is compulsory. Students are normally required to achieve at least 70% attendance to be admitted to the final examination."
+        );
     }
 
-    private String defaultLateSubmissionPolicy() {
-        return "Assignments are expected to be submitted on time. Late submissions may be penalized according to course and university policies.";
+    private String defaultLateSubmissionPolicy(ExportLanguage language) {
+        return language.text(
+                "Задания должны быть сданы в установленный срок. За позднюю сдачу могут применяться штрафы согласно правилам дисциплины и университета.",
+                "Тапсырмалар белгіленген мерзімде тапсырылуы тиіс. Кеш тапсырылған жұмыстарға пән және университет ережелеріне сәйкес айыппұл қолданылуы мүмкін.",
+                "Assignments are expected to be submitted on time. Late submissions may be penalized according to course and university policies."
+        );
     }
 
-    private String defaultExamPolicy() {
-        return "Students who score less than the minimum threshold for attestation periods may fail the course according to university regulations.";
+    private String defaultExamPolicy(ExportLanguage language) {
+        return language.text(
+                "Студенты, не набравшие минимальный балл за аттестационные периоды, могут не освоить дисциплину согласно правилам университета.",
+                "Аттестаттау кезеңдерінде ең төменгі балл жинамаған студенттер университет ережелеріне сәйкес пәнді меңгермеген болып есептелуі мүмкін.",
+                "Students who score less than the minimum threshold for attestation periods may fail the course according to university regulations."
+        );
     }
 
-    private String defaultClassroomPolicy() {
-        return "Students must participate respectfully, avoid disrupting classes, and use laptops or mobile devices only for classroom purposes.";
+    private String defaultClassroomPolicy(ExportLanguage language) {
+        return language.text(
+                "Студенты должны уважительно участвовать в занятиях, не нарушать учебный процесс и использовать ноутбуки или мобильные устройства только в учебных целях.",
+                "Студенттер сабаққа құрметпен қатысып, оқу үдерісіне кедергі келтірмеуі және ноутбуктер мен мобильді құрылғыларды тек оқу мақсатында пайдалануы тиіс.",
+                "Students must participate respectfully, avoid disrupting classes, and use laptops or mobile devices only for classroom purposes."
+        );
     }
 
-    private String defaultInclusionStatements() {
-        return "Students are expected to listen actively, respect others, participate to the fullest of their ability, and support an inclusive learning environment.";
+    private String defaultInclusionStatements(ExportLanguage language) {
+        return language.text(
+                "Студенты должны активно слушать, уважать других, участвовать в меру своих возможностей и поддерживать инклюзивную образовательную среду.",
+                "Студенттер белсенді тыңдап, өзгелерді құрметтеп, өз мүмкіндігінше қатысып, инклюзивті білім беру ортасын қолдауы тиіс.",
+                "Students are expected to listen actively, respect others, participate to the fullest of their ability, and support an inclusive learning environment."
+        );
+    }
+
+    private enum ExportLanguage {
+        RU("ru"),
+        KK("kk"),
+        EN("en");
+
+        private final String code;
+
+        ExportLanguage(String code) {
+            this.code = code;
+        }
+
+        private String text(String ru, String kk, String en) {
+            return switch (this) {
+                case RU -> ru;
+                case KK -> kk;
+                case EN -> en;
+            };
+        }
+
+        private String notProvided() {
+            return text("Не указано.", "Көрсетілмеген.", "Not provided.");
+        }
+
+        private static ExportLanguage from(String value) {
+            return switch (Objects.toString(value, "en").trim().toLowerCase(Locale.ROOT)) {
+                case "ru" -> RU;
+                case "kk", "kz" -> KK;
+                case "en", "" -> EN;
+                default -> throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "language must be one of: ru, kk, en"
+                );
+            };
+        }
     }
 
     private void registerFonts(PdfRendererBuilder builder) {

@@ -40,8 +40,10 @@ public class LibraryController {
                         book.title(),
                         book.author(),
                         book.year(),
+                        book.isbn(),
                         book.url(),
                         book.type(),
+                        book.language(),
                         book.discipline(),
                         book.disciplineTags(),
                         book.syncedAt()

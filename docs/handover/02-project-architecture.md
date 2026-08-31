@@ -174,7 +174,7 @@ stateDiagram-v2
 | Digital University `/api/v1/schools` | Школы | `schools` |
 | Digital University `/api/v1/education_programs` | Образовательные программы | `du_programs` |
 | Digital University `/api/v1/teacher_disciplines` | Дисциплины академической нагрузки | `courses` |
-| MegaPro search API | Книги по дисциплинам и тегам | `megapro_cache` |
+| MegaPro demo catalog / будущая read-only DB replica | Книги по дисциплинам, языкам, ISBN и тегам | `megapro_cache` |
 
 ## 12. Нефункциональные решения
 
@@ -193,4 +193,3 @@ stateDiagram-v2
 - Отдельного service account для DU нет, поэтому первая синхронизация после рестарта ждет валидный пользовательский DU JWT.
 - Секреты и реальные внешние URL не должны быть закоммичены в репозиторий.
 - Скриншоты UI не включены в backend repository; их нужно приложить отдельно из frontend/test environment, если акт передачи требует визуальные материалы.
-

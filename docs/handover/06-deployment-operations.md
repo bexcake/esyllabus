@@ -64,12 +64,13 @@ curl http://<host>:<APP_PORT>/api/public/health
 | `DU_CACHE_REFRESH_CRON` | Optional | `0 0 3 * * *` | Ежедневный sync в 03:00. |
 | `DU_CACHE_PAGE_SIZE` | Optional | `200` | Page size DU employees and teacher disciplines. |
 | `DU_CACHE_MAX_PAGES` | Optional | `50` | Защита от бесконечной пагинации. |
-| `MEGAPRO_ENABLED` | Required for books | `true` | Включить реальную интеграцию MegaPro. По умолчанию `false`. |
-| `MEGAPRO_BASE_URL` | Required for books | `https://<megapro-host>` | Base URL реального MegaPro API. |
-| `MEGAPRO_SEARCH_PATH` | Required for books | `/api/books/search` | Path поиска книг в API MegaPro. |
+| `MEGAPRO_DEMO_DATA_ENABLED` | Yes for demo | `true` | Загрузить 36 демонстрационных книг. В Compose по умолчанию `true`; выключить после подключения реплики. |
+| `MEGAPRO_ENABLED` | No for demo | `false` | Включает только внешний HTTP client MegaPro; для текущего показа и будущей DB-реплики оставить `false`. |
+| `MEGAPRO_BASE_URL` | HTTP mode only | `https://<megapro-host>` | Base URL MegaPro API, если университет позже приобретёт API-доступ. |
+| `MEGAPRO_SEARCH_PATH` | HTTP mode only | `/api/books/search` | Path поиска книг в API MegaPro. |
 | `MEGAPRO_AUTH_HEADER_NAME` | Optional | `X-Api-Key` | Имя auth header, если его требует MegaPro. |
 | `MEGAPRO_AUTH_HEADER_VALUE` | Optional/secret | `***` | Значение auth header; не отправляется, если пустое. |
-| `MEGAPRO_SYNC_ENABLED` | Recommended | `true` | Включить ежедневную синхронизацию. |
+| `MEGAPRO_SYNC_ENABLED` | HTTP mode only | `false` | Включить HTTP scheduler; для demo и DB-реплики оставить `false`. |
 | `MEGAPRO_SYNC_CRON` | Optional | `0 0 3 * * *` | Ежедневный sync в 03:00. |
 | `MEGAPRO_SYNC_LIMIT_PER_COURSE` | Optional | `12` | Максимум книг на дисциплину за один sync. |
 
@@ -181,7 +182,7 @@ cat esyllabus-backup.sql | docker exec -i esyllabus-postgres psql -U "$POSTGRES_
 | DU sync не запускается | Был ли валидный пользовательский JWT после рестарта, `DU_CACHE_ENABLED=true`. |
 | Ошибка `429` от DU | Проверить частоту sync, cooldown, frontend не должен напрямую дергать DU через backend compatibility route. |
 | Пустой directory/staff | DU sync не прошел или пользовательский token не пришел. |
-| Пустые книги | Проверить `GET /api/library/catalog-status`, затем `MEGAPRO_*`; пустой/ошибочный upstream response не удаляет существующий cache. |
+| Пустые книги | Для показа проверить `MEGAPRO_DEMO_DATA_ENABLED=true` и лог `megapro_demo_catalog_ready books=36 disciplines=12`; затем `GET /api/library/catalog-status`. |
 
 ## 9. Production hardening recommendations
 

@@ -56,7 +56,8 @@ class LibraryServiceTest {
                 "test",
                 true,
                 "0 0 3 * * *",
-                12
+                12,
+                false
         );
         libraryService = new LibraryService(
                 megaProClient,

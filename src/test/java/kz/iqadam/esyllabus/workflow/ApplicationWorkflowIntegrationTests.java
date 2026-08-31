@@ -35,6 +35,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -457,6 +458,18 @@ class ApplicationWorkflowIntegrationTests {
                 "Spring",
                 "Policy Design Handbook"
         );
+        var translations = completedContent.with("translations");
+        var russian = translations.with("ru");
+        russian.put("title", "Анализ и проектирование государственной политики");
+        russian.put("overview", "Дисциплина охватывает анализ государственной политики и инструменты управления.");
+        russian.set("goals", stringArray("Понимать инструменты государственной политики"));
+        russian.with("coursePolicies").put("attendance", "Посещение занятий обязательно.");
+
+        var kazakh = translations.with("kk");
+        kazakh.put("title", "Мемлекеттік саясатты талдау және жобалау");
+        kazakh.put("overview", "Пән мемлекеттік саясатты талдау мен басқару құралдарын қамтиды.");
+        kazakh.set("goals", stringArray("Мемлекеттік саясат құралдарын түсіну"));
+        kazakh.with("coursePolicies").put("attendance", "Сабаққа қатысу міндетті.");
 
         mockMvc.perform(put("/api/syllabi/{syllabusId}", syllabusId)
                         .with(duUser("teacher", "Aigerim Sadykova", "teacher"))
@@ -543,6 +556,64 @@ class ApplicationWorkflowIntegrationTests {
                     .contains("Consultation and support are available")
                     .contains("Submit the report and supporting materials in Moodle");
         }
+
+        var russianPdf = mockMvc.perform(get("/api/syllabi/{syllabusId}/export-pdf", syllabusId)
+                        .param("language", "ru")
+                        .with(duUser("teacher", "Aigerim Sadykova", "teacher")))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.containsString("-ru.pdf")))
+                .andReturn()
+                .getResponse()
+                .getContentAsByteArray();
+
+        try (var document = PDDocument.load(new ByteArrayInputStream(russianPdf))) {
+            var pdfText = new PDFTextStripper().getText(document).replaceAll("\\s+", " ").trim();
+            assertThat(pdfText)
+                    .contains("Утверждено")
+                    .contains("Утверждено электронной подписью")
+                    .contains("Директор школы: Dana Utegenova")
+                    .contains("1. Общая информация")
+                    .contains("Название дисциплины")
+                    .contains("Анализ и проектирование государственной политики")
+                    .contains("Дисциплина охватывает анализ государственной политики и инструменты управления.")
+                    .contains("Посещение занятий обязательно.");
+        }
+
+        var kazakhPdf = mockMvc.perform(get("/api/syllabi/{syllabusId}/export-pdf", syllabusId)
+                        .param("language", "kk")
+                        .with(duUser("teacher", "Aigerim Sadykova", "teacher")))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.containsString("-kk.pdf")))
+                .andReturn()
+                .getResponse()
+                .getContentAsByteArray();
+
+        try (var document = PDDocument.load(new ByteArrayInputStream(kazakhPdf))) {
+            var pdfText = new PDFTextStripper().getText(document)
+                    // Microsoft fonts expose Kazakh ә as the visually identical Latin schwa in ToUnicode.
+                    .replace('\u0259', '\u04D9')
+                    .replace('\u018F', '\u04D8')
+                    .replaceAll("\\s+", " ")
+                    .trim();
+            assertThat(pdfText)
+                    .contains("Бекітілді")
+                    .contains("Электрондық түрде бекітілді")
+                    .contains("Мектеп директоры: Dana Utegenova")
+                    .contains("1. Жалпы ақпарат")
+                    .contains("Пән атауы")
+                    .contains("Мемлекеттік саясатты талдау және жобалау")
+                    .contains("Пән мемлекеттік саясатты талдау мен басқару құралдарын қамтиды.")
+                    .contains("Сабаққа қатысу міндетті.");
+        }
+
+        mockMvc.perform(get("/api/syllabi/{syllabusId}/export-pdf", syllabusId)
+                        .param("language", "de")
+                        .with(duUser("teacher", "Aigerim Sadykova", "teacher")))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.message").value("language must be one of: ru, kk, en"));
     }
 
     @Test

@@ -15,6 +15,7 @@ public record MegaProProperties(
         String authHeaderValue,
         boolean syncEnabled,
         String syncCron,
-        int syncLimitPerCourse
+        int syncLimitPerCourse,
+        boolean demoDataEnabled
 ) {
 }

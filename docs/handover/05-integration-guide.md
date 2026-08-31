@@ -118,7 +118,9 @@ Expected response shape:
 
 ### 2.1. Назначение
 
-MegaPro используется как источник книг/ресурсов для дисциплин. Backend синхронизирует или ищет книги, сохраняет локальный cache в `megapro_cache`, после чего frontend работает с быстрыми ESyllabus API.
+Для университетского показа используется локальный демонстрационный каталог MegaPro: 36 книг по 12 дисциплинам, по одной русской, казахской и английской подборке на каждую дисциплину. Записи хранятся в `megapro_cache`, поэтому поиск не выполняет внешние HTTP-запросы и работает даже без доступа к MegaPro.
+
+Демонстрационные записи имеют отдельный префикс `demo-megapro-`. Инициализация идемпотентна: при каждом запуске записи обновляются, устаревшие demo-записи удаляются, а реальные записи без этого префикса не изменяются. После появления read-only реплики MegaPro demo-режим отключается, а адаптер репликации должен заполнять тот же канонический `megapro_cache`.
 
 ### 2.2. Настройки
 
@@ -132,45 +134,52 @@ MegaPro используется как источник книг/ресурсо
 | `megapro.sync-enabled` | Включить scheduler sync. |
 | `megapro.sync-cron` | Расписание sync. |
 | `megapro.sync-limit-per-course` | Лимит книг на курс при sync. |
+| `megapro.demo-data-enabled` / `MEGAPRO_DEMO_DATA_ENABLED` | Загрузить локальный каталог для демонстрации. |
 
-В текущем `application.properties` MegaPro по умолчанию выключен: `megapro.enabled=false`.
-Auth header отправляется только если одновременно заданы непустые `auth-header-name` и
-`auth-header-value`; интеграция также поддерживает MegaPro API без API key.
+В `application.properties` внешний MegaPro client и scheduler по умолчанию выключены. В Docker Compose demo-каталог включён по умолчанию, поэтому рекомендуемые переменные для показа: `MEGAPRO_ENABLED=false`, `MEGAPRO_SYNC_ENABLED=false`, `MEGAPRO_DEMO_DATA_ENABLED=true`.
+
+Auth header отправляется только если одновременно заданы непустые `auth-header-name` и `auth-header-value`. Этот HTTP-режим оставлен как совместимый, но не нужен для текущего университетского показа.
 
 ### 2.3. Backend endpoints для frontend
 
 | Endpoint | Назначение |
 | --- | --- |
 | `GET /api/library/books?limit=20` | Первые записи локального MegaPro cache. |
-| `GET /api/library/books?query=<text>&limit=20` | Поиск книг в локальном MegaPro cache. |
-| `GET /api/library/catalog-status` | Состояние интеграции, размер cache и дата последнего sync. |
+| `GET /api/library/books?query=<text>&limit=20` | Поиск по названию, автору, ISBN, языку, дисциплине и тегам. |
+| `GET /api/library/catalog-status` | Состояние, источник (`DEMO`, `LOCAL_CACHE` или `API_CACHE`), размер cache и дата обновления. |
 | `GET /api/library/book-tags?search=<text>` | Список тегов книг. |
 | `GET /api/library/disciplines?search=<text>` | Дисциплины с количеством синхронизированных книг. |
 | `POST /api/library/megapro/sync` | Ручной запуск sync пользователем с правами. |
 
-### 2.4. Sequence
+### 2.4. Текущий demo sequence
 
 ```mermaid
 sequenceDiagram
-    participant Scheduler as Scheduler/manual sync
+    participant Startup as Application startup
     participant BE as ESyllabus
-    participant MP as MegaPro
     participant DB as PostgreSQL
     participant FE as Frontend
 
-    Scheduler->>BE: trigger MegaPro sync
-    BE->>DB: read courses/discipline tags
-    BE->>MP: search resources by discipline query
-    MP-->>BE: books/resources
-    alt valid non-empty response
-        BE->>DB: replace course records in megapro_cache
-    else empty response or upstream error
-        BE->>DB: preserve existing course records
-    end
+    Startup->>BE: MEGAPRO_DEMO_DATA_ENABLED=true
+    BE->>DB: idempotent upsert of 36 demo books
+    BE->>DB: remove obsolete demo records only
     FE->>BE: GET /api/library/books?query=...
     BE->>DB: search local cache
     BE-->>FE: books
 ```
+
+### 2.5. Переход на репликацию MegaPro
+
+После предоставления схемы реплики и read-only credentials необходимо реализовать отдельный JDBC-адаптер, который читает реплику и преобразует записи к полям `externalId`, `title`, `author`, `isbn`, `publicationYear`, `language`, `type`, `discipline`, `disciplineTags` и `url`. Существующие frontend API и таблица `megapro_cache` при этом не меняются.
+
+Порядок переключения:
+
+1. Остановить приложение и сделать backup PostgreSQL.
+2. Установить `MEGAPRO_DEMO_DATA_ENABLED=false`, оставить `MEGAPRO_ENABLED=false` и `MEGAPRO_SYNC_ENABLED=false`.
+3. Настроить read-only подключение к реплике и выполнить первичную синхронизацию адаптера.
+4. Запустить приложение и проверить `GET /api/library/catalog-status` и поиск на русском, казахском, по ISBN.
+
+При первом запуске с выключенным demo-режимом удаляются только записи с префиксом `demo-megapro-`; реальные записи реплики не затрагиваются.
 
 ## 3. Справочные screenshots для передачи
 
@@ -194,4 +203,5 @@ sequenceDiagram
 | `/api/me` возвращает fallback без school | Пользователь еще не синхронизирован из DU. | Дождаться background sync, проверить логи DU sync. |
 | DU sync не стартует после рестарта | Еще не было валидного пользовательского токена. | Выполнить любой защищенный запрос с DU JWT. |
 | `429 Too Many Requests` от DU | Частые запросы к DU. | Проверить cooldown и cron; обычные API не должны напрямую дергать DU. |
-| Пустой список книг | MegaPro выключен, не настроен или cache пустой. | `GET /api/library/catalog-status`, `MEGAPRO_*`, `POST /api/library/megapro/sync`, таблица `megapro_cache`. |
+| Пустой список книг в demo | Demo-флаг выключен или инициализация не завершилась. | `MEGAPRO_DEMO_DATA_ENABLED=true`, лог `megapro_demo_catalog_ready`, `GET /api/library/catalog-status`, таблица `megapro_cache`. |
+| Пустой список книг после репликации | Адаптер реплики не выполнил первичную загрузку или mapping не совпадает со схемой MegaPro. | Статус sync-адаптера, read-only DB credentials, количество строк в `megapro_cache`. |

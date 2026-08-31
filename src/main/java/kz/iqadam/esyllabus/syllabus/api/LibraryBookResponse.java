@@ -8,8 +8,10 @@ public record LibraryBookResponse(
         String title,
         String author,
         String year,
+        String isbn,
         String url,
         String type,
+        String language,
         String discipline,
         List<String> disciplineTags,
         Instant syncedAt

@@ -1,6 +1,7 @@
 package kz.iqadam.esyllabus.web;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.util.Locale;
 import kz.iqadam.esyllabus.security.CurrentUser;
 import kz.iqadam.esyllabus.security.CurrentUserService;
 import kz.iqadam.esyllabus.syllabus.api.ImportLibraryResourcesRequest;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -145,13 +147,18 @@ public class SyllabusController {
     @GetMapping(value = "/{syllabusId}/export-pdf", produces = MediaType.APPLICATION_PDF_VALUE)
     public ResponseEntity<ByteArrayResource> exportPdf(
             Authentication authentication,
-            @PathVariable String syllabusId
+            @PathVariable String syllabusId,
+            @RequestParam(defaultValue = "en") String language
     ) {
         CurrentUser currentUser = currentUserService.getCurrentUser(authentication);
-        var pdf = syllabusPdfExportService.exportSyllabus(currentUser, syllabusId);
+        var normalizedLanguage = language.trim().toLowerCase(Locale.ROOT);
+        if ("kz".equals(normalizedLanguage)) {
+            normalizedLanguage = "kk";
+        }
+        var pdf = syllabusPdfExportService.exportSyllabus(currentUser, syllabusId, normalizedLanguage);
 
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + syllabusId + ".pdf\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + syllabusId + "-" + normalizedLanguage + ".pdf\"")
                 .contentLength(pdf.length)
                 .contentType(MediaType.APPLICATION_PDF)
                 .body(new ByteArrayResource(pdf));

@@ -32,6 +32,9 @@ public class MegaProResourceCacheEntity {
     @Column(length = 255)
     private String author;
 
+    @Column(length = 32)
+    private String isbn;
+
     @Column(name = "publication_year", length = 16)
     private String publicationYear;
 
@@ -40,6 +43,9 @@ public class MegaProResourceCacheEntity {
 
     @Column(length = 64)
     private String type;
+
+    @Column(length = 32)
+    private String language;
 
     @Column(nullable = false)
     private Instant syncedAt;
@@ -100,6 +106,14 @@ public class MegaProResourceCacheEntity {
         this.author = author;
     }
 
+    public String getIsbn() {
+        return isbn;
+    }
+
+    public void setIsbn(String isbn) {
+        this.isbn = isbn;
+    }
+
     public String getPublicationYear() {
         return publicationYear;
     }
@@ -122,6 +136,14 @@ public class MegaProResourceCacheEntity {
 
     public void setType(String type) {
         this.type = type;
+    }
+
+    public String getLanguage() {
+        return language;
+    }
+
+    public void setLanguage(String language) {
+        this.language = language;
     }
 
     public Instant getSyncedAt() {

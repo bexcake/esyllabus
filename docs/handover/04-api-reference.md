@@ -45,7 +45,7 @@ Authorization: Bearer <DIGITAL_UNIVERSITY_JWT>
 | `POST` | `/api/syllabi/{syllabusId}/approve` | Финально подтвердить как директор. |
 | `POST` | `/api/syllabi/{syllabusId}/return-for-fix` | Вернуть на доработку. |
 | `POST` | `/api/syllabi/{syllabusId}/resources/import-from-library` | Импортировать книги в content силлабуса. |
-| `GET` | `/api/syllabi/{syllabusId}/export-pdf` | Скачать PDF силлабуса. |
+| `GET` | `/api/syllabi/{syllabusId}/export-pdf` | Скачать PDF; query `language=ru|kk|en`, по умолчанию `en`. |
 
 ## 4. Directory
 
@@ -68,7 +68,7 @@ Authorization: Bearer <DIGITAL_UNIVERSITY_JWT>
 
 | Method | Path | Query | Назначение |
 | --- | --- | --- | --- |
-| `GET` | `/api/library/books` | `query` (optional), `limit` | Поиск книг или первые записи локального MegaPro cache. |
+| `GET` | `/api/library/books` | `query` (optional), `limit` | Поиск по названию, автору, ISBN, языку, дисциплине и тегам в локальном каталоге MegaPro. |
 | `GET` | `/api/library/catalog-status` | - | Состояние интеграции, количество книг и дата последней синхронизации. |
 | `GET` | `/api/library/disciplines` | `search` | Дисциплины с количеством синхронизированных книг. |
 | `GET` | `/api/library/book-tags` | `search` | Теги книг и количество книг. |

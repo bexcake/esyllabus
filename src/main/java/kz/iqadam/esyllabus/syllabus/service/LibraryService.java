@@ -1,8 +1,10 @@
 package kz.iqadam.esyllabus.syllabus.service;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -72,8 +74,10 @@ public class LibraryService {
                         book.title(),
                         book.author(),
                         book.year(),
+                        book.isbn(),
                         book.url(),
                         book.type(),
+                        book.language(),
                         null,
                         List.of(),
                         null
@@ -100,7 +104,9 @@ public class LibraryService {
         String message;
         if (!cachedBooks.isEmpty()) {
             state = "READY";
-            message = "MegaPro catalog is available from the local database";
+            message = megaProProperties.demoDataEnabled()
+                    ? "MegaPro demo catalog is available from the local database"
+                    : "MegaPro catalog is available from the local database";
         } else if (!megaProProperties.enabled()) {
             state = "NOT_CONFIGURED";
             message = "MegaPro integration is disabled and the local catalog is empty";
@@ -116,12 +122,21 @@ public class LibraryService {
                 state,
                 megaProProperties.enabled(),
                 megaProProperties.syncEnabled(),
+                catalogSource(),
+                megaProProperties.demoDataEnabled(),
                 cachedBooks.size(),
                 disciplinesWithBooks,
-                activeDisciplines,
+                Math.max(activeDisciplines, disciplinesWithBooks),
                 lastSyncedAt,
                 message
         );
+    }
+
+    private String catalogSource() {
+        if (megaProProperties.demoDataEnabled()) {
+            return "DEMO";
+        }
+        return megaProProperties.enabled() ? "API_CACHE" : "LOCAL_CACHE";
     }
 
     @Transactional(readOnly = true)
@@ -133,19 +148,15 @@ public class LibraryService {
                         LinkedHashMap::new,
                         java.util.stream.Collectors.toList()
                 ));
-        return courseRepository.findAll().stream()
+        var result = new ArrayList<DisciplineCatalogItemResponse>();
+        var representedCourseIds = new LinkedHashSet<String>();
+
+        courseRepository.findAll().stream()
                 .filter(course -> course.isActive())
-                .filter(course -> normalizedSearch == null
-                        || (course.getTitle() + " " + course.getProgram() + " " + course.getCode()).toLowerCase(Locale.ROOT)
-                        .contains(normalizedSearch.toLowerCase(Locale.ROOT)))
-                .sorted(Comparator.comparing(course -> course.getTitle().toLowerCase(Locale.ROOT)))
-                .map(course -> {
+                .forEach(course -> {
+                    representedCourseIds.add(course.getId());
                     var cached = cachedByCourseId.getOrDefault(course.getId(), List.of());
-                    var lastSynced = cached.stream()
-                            .map(MegaProResourceCacheEntity::getSyncedAt)
-                            .max(Comparator.naturalOrder())
-                            .orElse(null);
-                    return new DisciplineCatalogItemResponse(
+                    result.add(new DisciplineCatalogItemResponse(
                             course.getId(),
                             course.getTitle(),
                             course.getCode(),
@@ -153,9 +164,37 @@ public class LibraryService {
                             course.getSchoolId(),
                             CourseMetadataSupport.parseCsv(course.getDisciplineTagsCsv()),
                             cached.size(),
-                            lastSynced
-                    );
-                })
+                            latestSync(cached)
+                    ));
+                });
+
+        cachedByCourseId.forEach((courseId, cached) -> {
+            if (representedCourseIds.contains(courseId) || cached.isEmpty()) {
+                return;
+            }
+            var tags = cached.stream()
+                    .flatMap(item -> CourseMetadataSupport.parseCsv(item.getDisciplineTagsCsv()).stream())
+                    .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+            result.add(new DisciplineCatalogItemResponse(
+                    courseId,
+                    cached.getFirst().getDiscipline(),
+                    "",
+                    megaProProperties.demoDataEnabled() ? "MegaPro demo catalog" : "MegaPro catalog",
+                    null,
+                    List.copyOf(tags),
+                    cached.size(),
+                    latestSync(cached)
+            ));
+        });
+
+        return result.stream()
+                .filter(item -> normalizedSearch == null || normalizeForSearch(String.join(" ", List.of(
+                        safe(item.courseTitle()),
+                        safe(item.code()),
+                        safe(item.program()),
+                        String.join(" ", item.disciplineTags())
+                ))).contains(normalizeForSearch(normalizedSearch)))
+                .sorted(Comparator.comparing(item -> safe(item.courseTitle()).toLowerCase(Locale.ROOT)))
                 .toList();
     }
 
@@ -242,9 +281,11 @@ public class LibraryService {
                 entity.setExternalId(book.externalId());
                 entity.setTitle(book.title());
                 entity.setAuthor(book.author());
+                entity.setIsbn(book.isbn());
                 entity.setPublicationYear(book.year());
                 entity.setUrl(book.url());
                 entity.setType(book.type());
+                entity.setLanguage(book.language());
                 entity.setSyncedAt(syncedAt);
                 megaProResourceCacheRepository.save(entity);
                 booksCached++;
@@ -276,6 +317,8 @@ public class LibraryService {
         var searchable = normalizeForSearch(String.join(" ", List.of(
                 safe(entity.getTitle()),
                 safe(entity.getAuthor()),
+                safe(entity.getIsbn()),
+                safe(entity.getLanguage()),
                 safe(entity.getDiscipline()),
                 String.join(" ", tags)
         )));
@@ -288,8 +331,10 @@ public class LibraryService {
                 item.getTitle(),
                 item.getAuthor(),
                 item.getPublicationYear(),
+                item.getIsbn(),
                 item.getUrl(),
                 item.getType(),
+                item.getLanguage(),
                 item.getDiscipline(),
                 CourseMetadataSupport.parseCsv(item.getDisciplineTagsCsv()),
                 item.getSyncedAt()
@@ -313,6 +358,13 @@ public class LibraryService {
             uniqueBooks.putIfAbsent(key, book);
         }
         return List.copyOf(uniqueBooks.values());
+    }
+
+    private Instant latestSync(List<MegaProResourceCacheEntity> items) {
+        return items.stream()
+                .map(MegaProResourceCacheEntity::getSyncedAt)
+                .max(Comparator.naturalOrder())
+                .orElse(null);
     }
 
     private MegaProSyncReport syncReport(
@@ -358,8 +410,10 @@ public class LibraryService {
             String title,
             String author,
             String year,
+            String isbn,
             String url,
             String type,
+            String language,
             String discipline,
             List<String> disciplineTags,
             Instant syncedAt
@@ -381,6 +435,8 @@ public class LibraryService {
             String state,
             boolean integrationEnabled,
             boolean synchronizationEnabled,
+            String source,
+            boolean demoDataEnabled,
             long booksCached,
             long disciplinesWithBooks,
             long activeDisciplines,

@@ -26,6 +26,7 @@ import kz.iqadam.esyllabus.syllabus.api.CourseCatalogItemResponse;
 import kz.iqadam.esyllabus.syllabus.api.ImportLibraryResourcesRequest;
 import kz.iqadam.esyllabus.syllabus.api.MySyllabusCardResponse;
 import kz.iqadam.esyllabus.syllabus.api.SyllabusCreateRequest;
+import kz.iqadam.esyllabus.syllabus.api.SyllabusCourseUpdateRequest;
 import kz.iqadam.esyllabus.syllabus.api.SyllabusDirectorUpdateRequest;
 import kz.iqadam.esyllabus.syllabus.api.SyllabusMetadataOptionsResponse;
 import kz.iqadam.esyllabus.syllabus.api.SyllabusResponse;
@@ -83,7 +84,19 @@ public class SyllabusService {
             String language,
             String status
     ) {
-        return getCoursesForStaff(user, search, degree, language, status);
+        return getCourses(user, search, degree, language, status, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<CourseCatalogItemResponse> getCourses(
+            CurrentUser user,
+            String search,
+            String degree,
+            String language,
+            String status,
+            String schoolId
+    ) {
+        return getCoursesForStaff(user, search, degree, language, status, schoolId);
     }
 
     @Transactional(readOnly = true)
@@ -142,9 +155,13 @@ public class SyllabusService {
             }
         }
 
-        var content = courseId == null
+        var course = courseId == null ? null : findCourse(courseId);
+        var content = course == null
                 ? contentFactory.createBlank()
-                : contentFactory.createFromCourse(findCourse(courseId));
+                : contentFactory.createFromCourse(course);
+        if (course != null && normalized(course.getSchoolId()) != null) {
+            content.put("school", directoryService.getRequiredSchool(course.getSchoolId()).getName());
+        }
 
         var syllabus = new SyllabusEntity();
         syllabus.setId("syllabus-" + UUID.randomUUID());
@@ -179,6 +196,33 @@ public class SyllabusService {
 
         syllabus.setDirectorUsername(resolveAssignedDirectorUsername(user, request == null ? null : request.directorUsername()));
         syllabus.setReviewComment(null);
+        return toResponse(syllabusRepository.save(syllabus));
+    }
+
+    public SyllabusResponse updateCourse(CurrentUser user, String syllabusId, SyllabusCourseUpdateRequest request) {
+        var syllabus = findSyllabus(syllabusId);
+        assertCanEdit(user, syllabus);
+
+        var courseId = normalized(request == null ? null : request.courseId());
+        if (courseId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "courseId is required");
+        }
+        var course = findCourse(courseId);
+        var content = readContent(syllabus).deepCopy();
+        if (!content.isObject()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Syllabus content must be a JSON object");
+        }
+
+        var updatedContent = contentFactory.applyCourseMetadata((ObjectNode) content, course);
+        var schoolId = normalized(course.getSchoolId());
+        if (schoolId != null) {
+            var school = directoryService.getRequiredSchool(schoolId);
+            updatedContent.put("school", school.getName());
+            syllabus.setDirectorUsername(school.getDirectorUsername());
+        }
+        syllabus.setCourseId(course.getId());
+        syllabus.setReviewComment(null);
+        syncSyllabusFromContent(syllabus, updatedContent);
         return toResponse(syllabusRepository.save(syllabus));
     }
 
@@ -346,7 +390,8 @@ public class SyllabusService {
             String search,
             String degree,
             String language,
-            String status
+            String status,
+            String schoolId
     ) {
         var latestByCourseId = syllabusRepository.findByOwnerEmailAndCourseIdNotNullOrderByUpdatedAtDesc(user.email()).stream()
                 .filter(item -> normalized(item.getCourseId()) != null)
@@ -362,7 +407,7 @@ public class SyllabusService {
                     var latest = latestByCourseId.get(course.getId());
                     return toCourseCatalogItem(course, latest == null ? SyllabusStatus.DRAFT : latest.getStatus(), latest == null ? null : latest.getId());
                 })
-                .filter(item -> filterCourse(item, search, degree, language, status))
+                .filter(item -> filterCourse(item, search, degree, language, status, schoolId))
                 .sorted(Comparator.comparing(CourseCatalogItemResponse::title))
                 .toList();
     }
@@ -384,7 +429,8 @@ public class SyllabusService {
             String search,
             String degree,
             String language,
-            String status
+            String status,
+            String schoolId
     ) {
         var matchesSearch = normalized(search) == null
                 || (item.title() + " " + item.code() + " " + item.program() + " " + String.join(" ", item.instructors())).toLowerCase(Locale.ROOT)
@@ -392,7 +438,8 @@ public class SyllabusService {
         var matchesDegree = normalized(degree) == null || item.degreeLevel().equalsIgnoreCase(degree.trim());
         var matchesLanguage = normalized(language) == null || item.languageOfInstruction().equalsIgnoreCase(language.trim());
         var matchesStatus = normalized(status) == null || item.status().equalsIgnoreCase(status.trim());
-        return matchesSearch && matchesDegree && matchesLanguage && matchesStatus;
+        var matchesSchool = normalized(schoolId) == null || Objects.equals(item.schoolId(), schoolId.trim());
+        return matchesSearch && matchesDegree && matchesLanguage && matchesStatus && matchesSchool;
     }
 
     private String synchronizeApprovedSyllabusLibraryRequest(SyllabusEntity syllabus) {
@@ -475,6 +522,9 @@ public class SyllabusService {
         return new CourseCatalogItemResponse(
                 course.getId(),
                 course.getTitle(),
+                defaulted(course.getTitleKk(), course.getTitle()),
+                defaulted(course.getTitleRu(), course.getTitle()),
+                defaulted(course.getTitleEn(), course.getTitle()),
                 course.getCode(),
                 course.getProgram(),
                 course.getSchoolId(),

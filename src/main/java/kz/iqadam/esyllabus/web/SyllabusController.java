@@ -6,6 +6,7 @@ import kz.iqadam.esyllabus.security.CurrentUserService;
 import kz.iqadam.esyllabus.syllabus.api.ImportLibraryResourcesRequest;
 import kz.iqadam.esyllabus.syllabus.api.ReturnForFixRequest;
 import kz.iqadam.esyllabus.syllabus.api.SyllabusCreateRequest;
+import kz.iqadam.esyllabus.syllabus.api.SyllabusCourseUpdateRequest;
 import kz.iqadam.esyllabus.syllabus.api.SyllabusDirectorUpdateRequest;
 import kz.iqadam.esyllabus.syllabus.api.SyllabusMetadataOptionsResponse;
 import kz.iqadam.esyllabus.syllabus.api.SyllabusReviewQueueItemResponse;
@@ -87,6 +88,15 @@ public class SyllabusController {
             @RequestBody(required = false) SyllabusDirectorUpdateRequest request
     ) {
         return syllabusService.updateDirector(currentUserService.getCurrentUser(authentication), syllabusId, request);
+    }
+
+    @PutMapping("/{syllabusId}/course")
+    public SyllabusResponse updateCourse(
+            Authentication authentication,
+            @PathVariable String syllabusId,
+            @RequestBody SyllabusCourseUpdateRequest request
+    ) {
+        return syllabusService.updateCourse(currentUserService.getCurrentUser(authentication), syllabusId, request);
     }
 
     @PutMapping("/{syllabusId}")

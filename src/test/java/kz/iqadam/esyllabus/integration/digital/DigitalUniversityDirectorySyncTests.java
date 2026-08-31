@@ -150,6 +150,48 @@ class DigitalUniversityDirectorySyncTests {
     }
 
     @Test
+    void exposesOnlyBridgeProgramsAndDerivesDegreeLevelFromOfficialCode() {
+        bridgeClient.schools = List.of(bridgeClient.school(1, 1001, "director@astanait.edu.kz"));
+        var softwareEngineering = (com.fasterxml.jackson.databind.node.ObjectNode) bridgeClient.program(
+                11,
+                1,
+                "6B06102",
+                "Software Engineering"
+        );
+        softwareEngineering.put("programNameRu", "Программная инженерия");
+        softwareEngineering.put("programNameKk", "Бағдарламалық инженерия");
+        bridgeClient.programs = List.of(
+                softwareEngineering,
+                bridgeClient.program(15, 1, "7M06105", "Computer science and engineering"),
+                bridgeClient.program(23, 1, "8D06101", "Computer Science")
+        );
+        bridgeClient.disciplines = List.of(
+                bridgeClient.discipline(113, 1, 1002, "Software Quality Assurance")
+        );
+
+        cacheService.refreshReferenceData("du-token", Instant.parse("2026-08-31T03:00:00Z"));
+
+        var programs = directoryService.getPrograms("1", null, null);
+        assertThat(programs).hasSize(3);
+        assertThat(programs)
+                .extracting(item -> item.id())
+                .containsExactlyInAnyOrder("du-program-11", "du-program-15", "du-program-23");
+        assertThat(programs)
+                .extracting(item -> item.degreeLevel())
+                .containsExactlyInAnyOrder("Bachelor", "Master", "PhD");
+        assertThat(programs).noneMatch(item -> item.id().startsWith("program-"));
+        assertThat(directoryService.getPrograms("1", "Bachelor", null))
+                .singleElement()
+                .satisfies(program -> {
+                    assertThat(program.id()).isEqualTo("du-program-11");
+                    assertThat(program.name()).isEqualTo("Software Engineering");
+                    assertThat(program.nameRu()).isEqualTo("Программная инженерия");
+                    assertThat(program.nameKk()).isEqualTo("Бағдарламалық инженерия");
+                    assertThat(program.nameEn()).isEqualTo("Software Engineering");
+                });
+    }
+
+    @Test
     void rejectsIncompleteEmployeeSnapshotWithoutChangingStoredDirectory() {
         bridgeClient.schools = List.of(bridgeClient.school(7, 1001, "director@astanait.edu.kz"));
         bridgeClient.programs = List.of(bridgeClient.program(70, 7, "CS"));
@@ -585,11 +627,15 @@ class DigitalUniversityDirectorySyncTests {
         }
 
         JsonNode program(int id, int schoolId, String code) {
+            return program(id, schoolId, code, "Program " + code);
+        }
+
+        JsonNode program(int id, int schoolId, String code, String name) {
             var program = json.objectNode();
             program.put("id", id);
             program.put("schoolId", schoolId);
             program.put("code", code);
-            program.put("programNameEn", "Program " + code);
+            program.put("programNameEn", name);
             program.put("status", true);
             return program;
         }

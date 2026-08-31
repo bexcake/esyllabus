@@ -589,14 +589,15 @@ public class DigitalUniversityUserProvisioningService {
         }
         var schoolId = String.valueOf(id);
         var entity = schoolRepository.findById(schoolId).orElseGet(SchoolEntity::new);
+        var nameKk = normalized(item.path("schoolNameKk").asText(null));
+        var nameRu = normalized(item.path("schoolNameRu").asText(null));
+        var nameEn = normalized(item.path("schoolNameEn").asText(null));
         entity.setId(schoolId);
         entity.setCode(defaulted("DU-" + id, entity.getCode()));
-        entity.setName(firstNonBlank(
-                normalized(item.path("schoolNameEn").asText(null)),
-                normalized(item.path("schoolNameRu").asText(null)),
-                normalized(item.path("schoolNameKk").asText(null)),
-                "School " + id
-        ));
+        entity.setNameKk(nameKk);
+        entity.setNameRu(nameRu);
+        entity.setNameEn(nameEn);
+        entity.setName(firstNonBlank(nameEn, nameRu, nameKk, "School " + id));
         var head = item.path("schoolHead");
         var headEmployeeId = longValue(head.path("employeeId"));
         entity.setDuHeadEmployeeId(headEmployeeId);

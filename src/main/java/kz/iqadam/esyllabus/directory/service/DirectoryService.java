@@ -1,6 +1,5 @@
 package kz.iqadam.esyllabus.directory.service;
 
-import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -107,6 +106,9 @@ public class DirectoryService {
                         school.getId(),
                         school.getCode(),
                         school.getName(),
+                        defaulted(school.getNameKk(), school.getName()),
+                        defaulted(school.getNameRu(), school.getName()),
+                        defaulted(school.getNameEn(), school.getName()),
                         school.getDirectorUsername(),
                         Optional.ofNullable(staffByUsername.get(school.getDirectorUsername()))
                                 .map(StaffProfileEntity::getFullName)
@@ -122,38 +124,12 @@ public class DirectoryService {
         var normalizedDegreeLevel = normalized(degreeLevel);
         var normalizedSearch = normalized(search);
 
-        var programs = new ArrayList<ProgramDirectoryResponse>();
-
-        digitalUniversityProgramRepository.findAll().stream()
+        return digitalUniversityProgramRepository.findAll().stream()
                 .filter(DigitalUniversityProgramEntity::isActive)
                 .filter(program -> normalizedSchoolId == null || normalizedSchoolId.equalsIgnoreCase(program.getSchoolId()))
                 .map(program -> toDigitalUniversityProgramResponse(program, schoolNames))
                 .filter(program -> normalizedDegreeLevel == null || normalizedDegreeLevel.equalsIgnoreCase(program.degreeLevel()))
                 .filter(program -> normalizedSearch == null || searchable(program).contains(normalizedSearch.toLowerCase(Locale.ROOT)))
-                .forEach(programs::add);
-
-        courseRepository.findAll().stream()
-                .filter(CourseEntity::isActive)
-                .filter(course -> normalizedSchoolId == null || normalizedSchoolId.equalsIgnoreCase(course.getSchoolId()))
-                .filter(course -> normalizedDegreeLevel == null || normalizedDegreeLevel.equalsIgnoreCase(course.getDegreeLevel()))
-                .collect(Collectors.groupingBy(
-                        course -> new ProgramKey(course.getProgram(), course.getSchoolId(), course.getDegreeLevel()),
-                        LinkedHashMap::new,
-                        Collectors.toList()
-                ))
-                .entrySet().stream()
-                .map(entry -> toProgramResponse(entry.getKey(), entry.getValue(), schoolNames))
-                .filter(program -> normalizedSearch == null || searchable(program).contains(normalizedSearch.toLowerCase(Locale.ROOT)))
-                .forEach(programs::add);
-
-        return programs.stream()
-                .collect(Collectors.toMap(
-                        program -> program.schoolId() + "|" + program.name() + "|" + program.degreeLevel(),
-                        Function.identity(),
-                        (left, right) -> left,
-                        LinkedHashMap::new
-                ))
-                .values().stream()
                 .sorted(Comparator.comparing(ProgramDirectoryResponse::schoolName).thenComparing(ProgramDirectoryResponse::name))
                 .toList();
     }
@@ -383,25 +359,6 @@ public class DirectoryService {
                 .toList();
     }
 
-    private ProgramDirectoryResponse toProgramResponse(
-            ProgramKey key,
-            List<CourseEntity> courses,
-            Map<String, String> schoolNames
-    ) {
-        var sample = courses.stream()
-                .sorted(Comparator.comparing(CourseEntity::getCode))
-                .findFirst()
-                .orElseThrow();
-        return new ProgramDirectoryResponse(
-                "program-" + slug(key.schoolId() + "-" + key.degreeLevel() + "-" + key.name()),
-                deriveProgramCode(sample.getCode(), key.name()),
-                key.name(),
-                key.degreeLevel(),
-                key.schoolId(),
-                schoolNames.getOrDefault(key.schoolId(), key.schoolId())
-        );
-    }
-
     private StaffProfileResponse toStaffProfileResponse(
             StaffProfileEntity item,
             Map<String, String> schoolNames,
@@ -435,7 +392,10 @@ public class DirectoryService {
                 program.getId(),
                 defaulted(program.getCode(), "DU-" + Objects.toString(program.getExternalProgramId(), "PROGRAM")),
                 program.getName(),
-                "Program",
+                defaulted(program.getNameKk(), program.getName()),
+                defaulted(program.getNameRu(), program.getName()),
+                defaulted(program.getNameEn(), program.getName()),
+                degreeLevelFromProgramCode(program.getCode()),
                 program.getSchoolId(),
                 schoolNames.getOrDefault(program.getSchoolId(), program.getSchoolId())
         );
@@ -566,21 +526,17 @@ public class DirectoryService {
         return List.copyOf(result);
     }
 
-    private String deriveProgramCode(String courseCode, String programName) {
-        var normalizedCourseCode = normalized(courseCode);
-        if (normalizedCourseCode != null) {
-            var parts = normalizedCourseCode.split("\\s+");
-            if (parts.length > 0 && !parts[0].isBlank()) {
-                return parts[0].toUpperCase(Locale.ROOT);
-            }
+    private String degreeLevelFromProgramCode(String code) {
+        var normalizedCode = normalized(code);
+        if (normalizedCode == null) {
+            return "Program";
         }
-
-        var initials = Arrays.stream(programName.split("\\s+"))
-                .map(token -> token.replaceAll("[^\\p{L}\\p{Nd}]", ""))
-                .filter(token -> !token.isBlank())
-                .map(token -> token.substring(0, 1).toUpperCase(Locale.ROOT))
-                .collect(Collectors.joining());
-        return initials.isBlank() ? "PRG" : initials;
+        return switch (normalizedCode.charAt(0)) {
+            case '6' -> "Bachelor";
+            case '7' -> "Master";
+            case '8' -> "PhD";
+            default -> "Program";
+        };
     }
 
     private String searchable(ProgramDirectoryResponse program) {
@@ -596,12 +552,6 @@ public class DirectoryService {
         return (staff.getUsername() + " " + staff.getFullName() + " " + staff.getEmail() + " "
                 + Objects.toString(staff.getPositionTitle(), "") + " " + assignmentText)
                 .toLowerCase(Locale.ROOT);
-    }
-
-    private String slug(String value) {
-        return value.toLowerCase(Locale.ROOT)
-                .replaceAll("[^a-z0-9]+", "-")
-                .replaceAll("(^-|-$)", "");
     }
 
     private String defaulted(String value, String fallback) {
@@ -640,10 +590,4 @@ public class DirectoryService {
         return new DirectoryOptionResponse(value, value);
     }
 
-    private record ProgramKey(
-            String name,
-            String schoolId,
-            String degreeLevel
-    ) {
-    }
 }

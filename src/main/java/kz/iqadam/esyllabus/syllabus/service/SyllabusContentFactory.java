@@ -19,6 +19,10 @@ public class SyllabusContentFactory {
 
     public ObjectNode createFromCourse(CourseEntity course) {
         var syllabus = createBlank();
+        return applyCourseMetadata(syllabus, course);
+    }
+
+    public ObjectNode applyCourseMetadata(ObjectNode syllabus, CourseEntity course) {
         syllabus.put("title", course.getTitle());
         syllabus.put("code", course.getCode());
         syllabus.put("degreeLevel", course.getDegreeLevel());
@@ -28,7 +32,25 @@ public class SyllabusContentFactory {
         syllabus.put("languageOfInstruction", course.getLanguageOfInstruction());
         syllabus.put("credits", course.getCredits());
         syllabus.set("instructors", createInstructorsFromCourse(course.getInstructorsCsv()));
+        setLocalizedTitle(syllabus, "kk", course.getTitleKk());
+        setLocalizedTitle(syllabus, "ru", course.getTitleRu());
+        setLocalizedTitle(syllabus, "en", course.getTitleEn());
         return syllabus;
+    }
+
+    private void setLocalizedTitle(ObjectNode syllabus, String language, String title) {
+        if (title == null || title.isBlank()) {
+            return;
+        }
+        var translations = syllabus.path("translations").isObject()
+                ? (ObjectNode) syllabus.path("translations")
+                : objectMapper.createObjectNode();
+        var translation = translations.path(language).isObject()
+                ? (ObjectNode) translations.path(language)
+                : objectMapper.createObjectNode();
+        translation.put("title", title.trim());
+        translations.set(language, translation);
+        syllabus.set("translations", translations);
     }
 
     public ObjectNode createBlank() {

@@ -167,6 +167,34 @@ class ApplicationWorkflowIntegrationTests {
     }
 
     @Test
+    void assignsAUniversityCourseToAnExistingDraftAndFiltersCoursesBySchool() throws Exception {
+        mockMvc.perform(get("/api/courses")
+                        .param("schoolId", "school-engineering")
+                        .with(duUser("teacher", "Aigerim Sadykova", "teacher")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].schoolId").value("school-engineering"))
+                .andExpect(jsonPath("$[0].titleRu").exists())
+                .andExpect(jsonPath("$[?(@.schoolId != 'school-engineering')]").isEmpty());
+
+        var created = readJson(post("/api/syllabi")
+                .with(duUser("teacher", "Aigerim Sadykova", "teacher"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{}"));
+        var syllabusId = created.path("id").asText();
+
+        mockMvc.perform(put("/api/syllabi/{syllabusId}/course", syllabusId)
+                        .with(duUser("teacher", "Aigerim Sadykova", "teacher"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("courseId", "eng-410"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.courseId").value("eng-410"))
+                .andExpect(jsonPath("$.directorUsername").value("director-engineering"))
+                .andExpect(jsonPath("$.content.title").value("Renewable Energy Systems"))
+                .andExpect(jsonPath("$.content.code").value("ENG 410"))
+                .andExpect(jsonPath("$.content.school").value("School of Engineering and Energy Systems"));
+    }
+
+    @Test
     void exposesEveryFrontendApiOperationInOpenApi() throws Exception {
         var paths = readJson(get("/v3/api-docs")).path("paths");
         var expectedOperations = Map.ofEntries(
@@ -197,6 +225,7 @@ class ApplicationWorkflowIntegrationTests {
                 Map.entry("/api/syllabi/{syllabusId}/metadata-options", List.of("get")),
                 Map.entry("/api/syllabi/{syllabusId}/reviewers", List.of("put")),
                 Map.entry("/api/syllabi/{syllabusId}/director", List.of("put")),
+                Map.entry("/api/syllabi/{syllabusId}/course", List.of("put")),
                 Map.entry("/api/syllabi/{syllabusId}/submit-review", List.of("post")),
                 Map.entry("/api/syllabi/{syllabusId}/colleague-approve", List.of("post")),
                 Map.entry("/api/syllabi/{syllabusId}/approve", List.of("post")),

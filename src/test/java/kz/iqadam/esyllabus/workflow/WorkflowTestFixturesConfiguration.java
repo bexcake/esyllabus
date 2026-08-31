@@ -11,6 +11,8 @@ import kz.iqadam.esyllabus.directory.persistence.StaffProfileEntity;
 import kz.iqadam.esyllabus.directory.persistence.StaffProfileRepository;
 import kz.iqadam.esyllabus.integration.megapro.MegaProResourceCacheEntity;
 import kz.iqadam.esyllabus.integration.megapro.MegaProResourceCacheRepository;
+import kz.iqadam.esyllabus.integration.digital.persistence.DigitalUniversityProgramEntity;
+import kz.iqadam.esyllabus.integration.digital.persistence.DigitalUniversityProgramRepository;
 import kz.iqadam.esyllabus.syllabus.persistence.CourseEntity;
 import kz.iqadam.esyllabus.syllabus.persistence.CourseRepository;
 import kz.iqadam.esyllabus.syllabus.service.CourseMetadataSupport;
@@ -26,14 +28,44 @@ class WorkflowTestFixturesConfiguration {
             SchoolRepository schoolRepository,
             StaffProfileRepository staffProfileRepository,
             CourseRepository courseRepository,
+            DigitalUniversityProgramRepository programRepository,
             MegaProResourceCacheRepository megaProResourceCacheRepository
     ) {
         return args -> {
             seedSchools(schoolRepository);
             seedStaff(staffProfileRepository);
             seedCourses(courseRepository);
+            seedPrograms(courseRepository, programRepository);
             seedMegaProCache(courseRepository, megaProResourceCacheRepository);
         };
+    }
+
+    private void seedPrograms(CourseRepository courseRepository, DigitalUniversityProgramRepository repository) {
+        var courses = courseRepository.findAll();
+        for (var index = 0; index < courses.size(); index++) {
+            var course = courses.get(index);
+            var externalId = 10_000L + index;
+            var degreePrefix = switch (course.getDegreeLevel()) {
+                case "Bachelor" -> "6B";
+                case "Master" -> "7M";
+                case "PhD" -> "8D";
+                default -> "9X";
+            };
+            var program = new DigitalUniversityProgramEntity();
+            program.setId("test-du-program-" + externalId);
+            program.setExternalProgramId(externalId);
+            program.setCode(degreePrefix + String.format("%05d", index + 1));
+            program.setName(course.getProgram());
+            program.setNameKk(course.getProgram());
+            program.setNameRu(course.getProgram());
+            program.setNameEn(course.getProgram());
+            program.setSchoolId(course.getSchoolId());
+            program.setActive(true);
+            program.setRawJson("{}");
+            program.setSyncedAt(Instant.parse("2026-01-01T00:00:00Z"));
+            program.setDeletedAt(null);
+            repository.save(program);
+        }
     }
 
     private void seedSchools(SchoolRepository repository) {

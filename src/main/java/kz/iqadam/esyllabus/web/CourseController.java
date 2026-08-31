@@ -30,9 +30,17 @@ public class CourseController {
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String degree,
             @RequestParam(required = false) String language,
-            @RequestParam(required = false) String status
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String schoolId
     ) {
-        return syllabusService.getCourses(currentUserService.getCurrentUser(authentication), search, degree, language, status);
+        return syllabusService.getCourses(
+                currentUserService.getCurrentUser(authentication),
+                search,
+                degree,
+                language,
+                status,
+                schoolId
+        );
     }
 
     @GetMapping("/my-syllabi")

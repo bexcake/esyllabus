@@ -3,6 +3,9 @@ package kz.iqadam.esyllabus.syllabus.api;
 public record CourseCatalogItemResponse(
         String id,
         String title,
+        String titleKk,
+        String titleRu,
+        String titleEn,
         String code,
         String program,
         String schoolId,

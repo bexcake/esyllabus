@@ -17,6 +17,15 @@ public class CourseEntity {
     @Column(nullable = false, length = 255)
     private String title;
 
+    @Column(length = 255)
+    private String titleKk;
+
+    @Column(length = 255)
+    private String titleRu;
+
+    @Column(length = 255)
+    private String titleEn;
+
     @Column(nullable = false, length = 64)
     private String code;
 
@@ -67,6 +76,30 @@ public class CourseEntity {
 
     public void setTitle(String title) {
         this.title = title;
+    }
+
+    public String getTitleKk() {
+        return titleKk;
+    }
+
+    public void setTitleKk(String titleKk) {
+        this.titleKk = titleKk;
+    }
+
+    public String getTitleRu() {
+        return titleRu;
+    }
+
+    public void setTitleRu(String titleRu) {
+        this.titleRu = titleRu;
+    }
+
+    public String getTitleEn() {
+        return titleEn;
+    }
+
+    public void setTitleEn(String titleEn) {
+        this.titleEn = titleEn;
     }
 
     public String getCode() {

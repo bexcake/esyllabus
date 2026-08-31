@@ -243,15 +243,16 @@ public class DigitalUniversityDirectoryCacheService {
         var externalProgramId = requiredLong(item.path("id"), "Digital University program id is missing");
         var entity = programRepository.findByExternalProgramId(externalProgramId)
                 .orElseGet(DigitalUniversityProgramEntity::new);
+        var nameKk = normalized(item.path("programNameKk").asText(null));
+        var nameRu = normalized(item.path("programNameRu").asText(null));
+        var nameEn = normalized(item.path("programNameEn").asText(null));
         entity.setId("du-program-" + externalProgramId);
         entity.setExternalProgramId(externalProgramId);
         entity.setCode(normalized(item.path("code").asText(null)));
-        entity.setName(firstNonBlank(
-                normalized(item.path("programNameEn").asText(null)),
-                normalized(item.path("programNameRu").asText(null)),
-                normalized(item.path("programNameKk").asText(null)),
-                "Program " + externalProgramId
-        ));
+        entity.setNameKk(nameKk);
+        entity.setNameRu(nameRu);
+        entity.setNameEn(nameEn);
+        entity.setName(firstNonBlank(nameEn, nameRu, nameKk, "Program " + externalProgramId));
         var schoolId = longValue(item.path("schoolId"));
         entity.setSchoolId(schoolId == null ? null : String.valueOf(schoolId));
         entity.setActive(!item.has("status") || item.path("status").asBoolean(true));
@@ -271,15 +272,33 @@ public class DigitalUniversityDirectoryCacheService {
         var courseId = "du-subject-" + subjectId;
         var entity = courseRepository.findById(courseId)
                 .orElseGet(CourseEntity::new);
+        var subject = item.path("subject");
+        var discipline = item.path("discipline");
+        var titleKk = firstNonBlank(
+                localizedRef(subject, "kk"),
+                localizedRef(discipline, "kk"),
+                normalized(item.path("nameKk").asText(null))
+        );
+        var titleRu = firstNonBlank(
+                localizedRef(subject, "ru"),
+                localizedRef(discipline, "ru"),
+                normalized(item.path("nameRu").asText(null))
+        );
+        var titleEn = firstNonBlank(
+                localizedRef(subject, "en"),
+                localizedRef(discipline, "en"),
+                normalized(item.path("nameEn").asText(null))
+        );
         entity.setId(courseId);
+        entity.setTitleKk(titleKk);
+        entity.setTitleRu(titleRu);
+        entity.setTitleEn(titleEn);
         entity.setTitle(firstNonBlank(
-                namedRef(item.path("subject")),
-                namedRef(item.path("discipline")),
+                titleEn,
+                titleRu,
+                titleKk,
                 normalized(item.path("subjectName").asText(null)),
                 normalized(item.path("disciplineName").asText(null)),
-                normalized(item.path("nameEn").asText(null)),
-                normalized(item.path("nameRu").asText(null)),
-                normalized(item.path("nameKk").asText(null)),
                 "Subject " + subjectId
         ));
         entity.setCode(firstNonBlank(
@@ -614,6 +633,17 @@ public class DigitalUniversityDirectoryCacheService {
                 normalized(node.path("ru").asText(null)),
                 normalized(node.path("kk").asText(null)),
                 normalized(node.path("name").asText(null))
+        );
+    }
+
+    private String localizedRef(JsonNode node, String language) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return null;
+        }
+        var suffix = language.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + language.substring(1);
+        return firstNonBlank(
+                normalized(node.path("name" + suffix).asText(null)),
+                normalized(node.path(language).asText(null))
         );
     }
 

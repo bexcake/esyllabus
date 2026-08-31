@@ -24,6 +24,15 @@ public class DigitalUniversityProgramEntity {
     @Column(length = 255, nullable = false)
     private String name;
 
+    @Column(length = 255)
+    private String nameKk;
+
+    @Column(length = 255)
+    private String nameRu;
+
+    @Column(length = 255)
+    private String nameEn;
+
     @Column(length = 64)
     private String schoolId;
 
@@ -70,6 +79,30 @@ public class DigitalUniversityProgramEntity {
 
     public void setName(String name) {
         this.name = name;
+    }
+
+    public String getNameKk() {
+        return nameKk;
+    }
+
+    public void setNameKk(String nameKk) {
+        this.nameKk = nameKk;
+    }
+
+    public String getNameRu() {
+        return nameRu;
+    }
+
+    public void setNameRu(String nameRu) {
+        this.nameRu = nameRu;
+    }
+
+    public String getNameEn() {
+        return nameEn;
+    }
+
+    public void setNameEn(String nameEn) {
+        this.nameEn = nameEn;
     }
 
     public String getSchoolId() {

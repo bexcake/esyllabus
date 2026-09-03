@@ -70,7 +70,7 @@ public class HttpRequestLoggingFilter extends OncePerRequestFilter {
         var remoteIp = sanitize(request.getRemoteAddr(), 128);
         var forwardedFor = sanitize(request.getHeader("X-Forwarded-For"), 512);
         var userAgent = sanitize(request.getHeader("User-Agent"), 512);
-        var referer = sanitize(request.getHeader("Referer"), 1024);
+        var referer = sanitize(redactSensitiveQuery(request.getHeader("Referer")), 1024);
         var safeRequestTarget = sanitize(requestTarget, 2048);
         var requestId = requestId(request);
 

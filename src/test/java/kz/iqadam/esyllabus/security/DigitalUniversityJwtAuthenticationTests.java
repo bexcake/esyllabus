@@ -22,6 +22,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.hamcrest.Matchers.containsString;
 
 @SpringBootTest(properties = {
         "digital-university.jwt.enabled=true",
@@ -81,6 +82,65 @@ class DigitalUniversityJwtAuthenticationTests {
                 .andExpect(jsonPath("$.email").value("director@astanait.edu.kz"))
                 .andExpect(jsonPath("$.roles[0]").value("DIRECTOR"))
                 .andExpect(jsonPath("$.userId").value(1002));
+    }
+
+    @Test
+    void acceptsSsoBearerFromUniversityFrontendWithoutCreatingAServerSession() throws Exception {
+        var token = token(Map.of(
+                "sub", 1005,
+                "email", "sso.teacher@astanait.edu.kz",
+                "roles", List.of("teacher"),
+                "exp", Instant.now().plusSeconds(300).getEpochSecond()
+        ));
+
+        mockMvc.perform(get("/api/me")
+                        .secure(true)
+                        .header(HttpHeaders.ORIGIN, "https://syllabus.astanait.edu.kz")
+                        .header(HttpHeaders.REFERER, "https://syllabus.astanait.edu.kz/")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userId").value(1005))
+                .andExpect(jsonPath("$.roles[0]").value("TEACHER"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    @Test
+    void missingBearerReturnsJsonRatherThanALoginRedirect() throws Exception {
+        mockMvc.perform(get("/api/me"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"))
+                .andExpect(header().doesNotExist(HttpHeaders.LOCATION))
+                .andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
+    }
+
+    @Test
+    void doesNotAuthenticateUsingTokenQueryParameters() throws Exception {
+        var token = token(Map.of(
+                "sub", 1005,
+                "email", "sso.teacher@astanait.edu.kz",
+                "roles", List.of("teacher"),
+                "exp", Instant.now().plusSeconds(300).getEpochSecond()
+        ));
+
+        mockMvc.perform(get("/api/me").param("token", token).param("access_token", token))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
+    }
+
+    @Test
+    void expiredSsoTokenRequiresReentryThroughDigitalUniversity() throws Exception {
+        var token = token(Map.of(
+                "sub", 1005,
+                "email", "sso.teacher@astanait.edu.kz",
+                "roles", List.of("teacher"),
+                "exp", Instant.now().minusSeconds(600).getEpochSecond()
+        ));
+
+        mockMvc.perform(get("/api/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_TOKEN"))
+                .andExpect(header().doesNotExist(HttpHeaders.LOCATION));
     }
 
     @Test

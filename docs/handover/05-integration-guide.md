@@ -44,6 +44,29 @@ Backend не использует Basic Auth и не имеет отдельно
 
 ### 1.4. Auth and sync sequence
 
+DU открывает frontend ссылкой такого формата:
+
+```text
+https://syllabus.astanait.edu.kz/#token=<DU_JWT>
+```
+
+Пример формирования ссылки на стороне DU (значение `userJwt` получает только уже авторизованный пользователь):
+
+```javascript
+const syllabusUrl = 'https://syllabus.astanait.edu.kz/#token=' + encodeURIComponent(userJwt);
+window.location.assign(syllabusUrl);
+```
+
+Frontend читает `token` из URL fragment до запуска React и до первых API-запросов. Параметр сразу удаляется через `history.replaceState`, без создания новой записи истории. Новый токен имеет приоритет над прежней сессией. Пустой, поврежденный или повторяющийся параметр не приводит к входу под предыдущим пользователем.
+
+Токен хранится в `sessionStorage` текущей вкладки и переживает обновление страницы. Старые bearer-сессии из `localStorage` однократно переносятся и удаляются оттуда. При выходе или ответе `401` действующая локальная сессия очищается. Разные вкладки с разными DU-токенами не перезаписывают друг другу учетные записи.
+
+Стартовой модалки ввода токена в рабочем режиме нет. Без токена frontend показывает инструкцию открыть eSyllabus из DU. При истечении срока действия нужно снова открыть приложение из DU с новым токеном: отдельного refresh-token API в этом контракте нет. Временная ошибка `503` не удаляет токен; доступна кнопка повторной проверки.
+
+Fragment `#token=...` браузер не передает nginx или backend. После его обработки все защищенные запросы идут с заголовком `Authorization: Bearer <DU_JWT>`. Не используйте `?token=...`, cookies, Basic Auth или отдельный сервисный токен для этого входа. Backend не принимает токен из query string. Личность и роли определяются только после серверной проверки `/api/me`, а не из неподтвержденного содержимого JWT на frontend.
+
+`DU_JWT_SECRET` по-прежнему задается только на backend. Новых обязательных CI/CD variables нет; токены и HMAC secret нельзя задавать в `VITE_*` переменных. Для локальной отладки фронтенда ручной ввод можно отдельно включить build-time переменной `VITE_ENABLE_MANUAL_LOGIN=true`; в production она должна оставаться `false` (значение по умолчанию).
+
 ```mermaid
 sequenceDiagram
     participant FE as Frontend
@@ -51,6 +74,8 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant DU as Digital University
 
+    DU-->>FE: open /#token=DU_JWT
+    FE->>FE: consume fragment, clean URL, store tab session
     FE->>BE: GET /api/me with Bearer DU_JWT
     BE->>BE: validate JWT by DU_JWT_SECRET
     BE->>BE: store latest valid user token in memory

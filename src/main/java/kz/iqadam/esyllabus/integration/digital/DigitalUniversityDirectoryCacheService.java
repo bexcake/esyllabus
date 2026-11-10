@@ -131,7 +131,58 @@ public class DigitalUniversityDirectoryCacheService {
 
     private boolean referenceDataIsStale(Instant now) {
         var marker = cacheEntryRepository.findById(REFERENCE_DATA_CACHE_KEY);
-        return marker.isEmpty() || !marker.get().getExpiresAt().isAfter(now);
+        return marker.isEmpty() || !marker.get().getExpiresAt().isAfter(now)
+                || !matchesSource(markerPayload(marker.get()));
+    }
+
+    @Transactional(readOnly = true)
+    public synchronized SyncStatus getSyncStatus() {
+        var marker = cacheEntryRepository.findById(REFERENCE_DATA_CACHE_KEY).orElse(null);
+        var payload = marker == null ? objectMapper.createObjectNode() : markerPayload(marker);
+        var now = Instant.now();
+        var current = marker != null && matchesSource(payload);
+        String state;
+        if (!cacheEnabled()) {
+            state = "DISABLED";
+        } else if (refreshInProgress) {
+            state = "SYNCING";
+        } else if (refreshFailureCooldownUntil != null && now.isBefore(refreshFailureCooldownUntil)) {
+            state = "FAILED";
+        } else if (current && marker.getExpiresAt().isAfter(now)) {
+            state = "READY";
+        } else {
+            state = userTokenRegistry.currentToken().isEmpty() ? "WAITING_FOR_TOKEN" : "STALE";
+        }
+        return new SyncStatus(state, properties.baseUrl().toString(), datasetVersion(),
+                current ? marker.getRefreshedAt() : null, current ? marker.getExpiresAt() : null,
+                current ? payload.path("schools").asInt() : 0,
+                current ? payload.path("programs").asInt() : 0,
+                current ? payload.path("employees").asInt() : 0,
+                current ? payload.path("disciplines").asInt() : 0);
+    }
+
+    public record SyncStatus(String state, String sourceUrl, String datasetVersion,
+                             Instant refreshedAt, Instant expiresAt,
+                             int schools, int programs, int employees, int disciplines) {
+    }
+
+    private JsonNode markerPayload(DigitalUniversityCacheEntryEntity marker) {
+        try {
+            return objectMapper.readTree(Objects.toString(marker.getPayloadJson(), "{}"));
+        } catch (JsonProcessingException exception) {
+            return objectMapper.createObjectNode();
+        }
+    }
+
+    private boolean matchesSource(JsonNode payload) {
+        return payload != null
+                && properties.baseUrl().toString().equals(payload.path("sourceUrl").asText())
+                && datasetVersion().equals(payload.path("datasetVersion").asText());
+    }
+
+    private String datasetVersion() {
+        var value = properties.cache() == null ? null : normalized(properties.cache().datasetVersion());
+        return value == null ? "production-v1" : value;
     }
 
     @Transactional
@@ -140,8 +191,7 @@ public class DigitalUniversityDirectoryCacheService {
             return;
         }
         var now = Instant.now();
-        var marker = cacheEntryRepository.findById(REFERENCE_DATA_CACHE_KEY);
-        if (marker.isPresent() && marker.get().getExpiresAt().isAfter(now)) {
+        if (!referenceDataIsStale(now)) {
             return;
         }
         synchronized (this) {
@@ -169,44 +219,39 @@ public class DigitalUniversityDirectoryCacheService {
         var maxPages = maxPages();
 
         var schools = items(digitalUniversityBridgeClient.getSchools(null, bearerToken));
+        var programs = items(digitalUniversityBridgeClient.getEducationPrograms(null, bearerToken));
+        var teacherDisciplines = collectPaged(
+                (page, size) -> digitalUniversityBridgeClient.getTeacherDisciplines(
+                        null, null, null, null, page, size, bearerToken), pageSize, maxPages);
+        var employees = collectPaged(
+                (page, size) -> digitalUniversityBridgeClient.getEmployees(null, page, size, bearerToken),
+                pageSize, maxPages);
+        if (schools.isEmpty() && programs.isEmpty() && teacherDisciplines.isEmpty() && employees.isEmpty()) {
+            throw new IllegalStateException("Digital University returned an empty directory snapshot");
+        }
         var seenSchoolIds = new LinkedHashSet<String>();
         for (var school : schools) {
             var schoolId = requiredLong(school.path("id"), "Digital University school id is missing");
-            seenSchoolIds.add(String.valueOf(schoolId));
+            if (!seenSchoolIds.add(String.valueOf(schoolId))) {
+                throw new IllegalStateException("Digital University returned duplicate school id " + schoolId);
+            }
             userProvisioningService.upsertSchool(school, now);
         }
         var schoolReferenceData = userProvisioningService.buildSchoolReferenceData(schools);
 
-        var programs = items(digitalUniversityBridgeClient.getEducationPrograms(null, bearerToken));
         var seenProgramIds = new LinkedHashSet<Long>();
         for (var program : programs) {
-            seenProgramIds.add(upsertProgram(program, now));
+            if (!seenProgramIds.add(upsertProgram(program, now))) {
+                throw new IllegalStateException("Digital University returned duplicate program id");
+            }
         }
 
-        var teacherDisciplines = collectPaged(
-                (page, size) -> digitalUniversityBridgeClient.getTeacherDisciplines(
-                        null,
-                        null,
-                        null,
-                        null,
-                        page,
-                        size,
-                        bearerToken
-                ),
-                pageSize,
-                maxPages
-        );
         var teachingEmployeeIds = teachingEmployeeIds(teacherDisciplines);
         var seenCourseIds = new LinkedHashSet<String>();
         for (var item : teacherDisciplines) {
             seenCourseIds.add(upsertCourseFromTeacherDiscipline(item, now));
         }
 
-        var employees = collectPaged(
-                (page, size) -> digitalUniversityBridgeClient.getEmployees(null, page, size, bearerToken),
-                pageSize,
-                maxPages
-        );
         var seenEmployeeIds = new LinkedHashSet<Long>();
         for (var employee : employees) {
             var employeeId = requiredLong(employee.path("employeeId"), "Digital University employeeId is missing");
@@ -228,7 +273,8 @@ public class DigitalUniversityDirectoryCacheService {
         reconcileMissingEmployees(seenEmployeeIds, now);
         reconcileMissingCourses(seenCourseIds, now);
 
-        markReferenceDataSynced(now, expiresAt);
+        markReferenceDataSynced(now, expiresAt, seenSchoolIds.size(), seenProgramIds.size(),
+                seenEmployeeIds.size(), seenCourseIds.size());
         log.info(
                 "digital_university_sync_snapshot schools={} programs={} employees={} teachingEmployees={} disciplines={}",
                 seenSchoolIds.size(),
@@ -350,23 +396,37 @@ public class DigitalUniversityDirectoryCacheService {
             return requireCompleteSnapshot(result, totalItems);
         }
         if (firstTotalPages == null && firstItems.size() < pageSize) {
-            return result;
+            return requireCompleteSnapshot(result, totalItems);
         }
 
+        var seenPages = new LinkedHashSet<List<JsonNode>>();
+        seenPages.add(firstItems);
         for (var page = 1; page < maxPages; page++) {
             var response = fetchPage.fetch(page, pageSize);
             var pageItems = items(response);
+            if (!pageItems.isEmpty() && !seenPages.add(pageItems)) {
+                throw new IllegalStateException("Digital University repeated a directory page");
+            }
+            if (totalItems != null && !Objects.equals(totalItems, totalItems(response))) {
+                throw new IllegalStateException("Digital University snapshot totals changed during pagination");
+            }
             result.addAll(pageItems);
 
             var totalPages = totalPages(response, pageSize);
+            if (firstTotalPages != null && !Objects.equals(firstTotalPages, totalPages)) {
+                throw new IllegalStateException("Digital University page count changed during pagination");
+            }
             if (totalPages != null && page + 1 >= totalPages) {
-                break;
+                return requireCompleteSnapshot(result, totalItems);
             }
             if (totalPages == null && pageItems.size() < pageSize) {
-                break;
+                return requireCompleteSnapshot(result, totalItems);
+            }
+            if (pageItems.isEmpty()) {
+                throw new IllegalStateException("Digital University directory snapshot is incomplete: empty page");
             }
         }
-        return requireCompleteSnapshot(result, totalItems);
+        throw new IllegalStateException("Digital University directory snapshot is incomplete: maxPages=" + maxPages);
     }
 
     private boolean hasPaginationMetadata(JsonNode response) {
@@ -380,9 +440,9 @@ public class DigitalUniversityDirectoryCacheService {
     }
 
     private List<JsonNode> requireCompleteSnapshot(List<JsonNode> result, Long totalItems) {
-        if (totalItems != null && result.size() < totalItems) {
+        if (totalItems != null && result.size() != totalItems) {
             throw new IllegalStateException(
-                    "Digital University employee snapshot is incomplete: expected " + totalItems + ", received " + result.size()
+                    "Digital University directory snapshot is incomplete: expected " + totalItems + ", received " + result.size()
             );
         }
         return result;
@@ -447,17 +507,20 @@ public class DigitalUniversityDirectoryCacheService {
 
     private List<JsonNode> items(JsonNode response) {
         if (response == null || response.isMissingNode() || response.isNull()) {
-            return List.of();
+            throw new IllegalStateException("Digital University returned a missing directory response");
         }
         var array = response.path("items");
         if (!array.isArray()) {
             array = response.path("data");
         }
+        if (!array.isArray()) {
+            array = response.path("content");
+        }
         if (!array.isArray() && response.isArray()) {
             array = response;
         }
         if (!array.isArray()) {
-            return List.of();
+            throw new IllegalStateException("Digital University directory response does not contain an array");
         }
         var result = new ArrayList<JsonNode>();
         array.forEach(result::add);
@@ -488,11 +551,19 @@ public class DigitalUniversityDirectoryCacheService {
         return (int) Math.ceil(totalItems / (double) Math.max(1, pageSize));
     }
 
-    private void markReferenceDataSynced(Instant refreshedAt, Instant expiresAt) {
+    private void markReferenceDataSynced(Instant refreshedAt, Instant expiresAt,
+                                        int schools, int programs, int employees, int disciplines) {
         var entity = cacheEntryRepository.findById(REFERENCE_DATA_CACHE_KEY)
                 .orElseGet(DigitalUniversityCacheEntryEntity::new);
         entity.setId(REFERENCE_DATA_CACHE_KEY);
-        entity.setPayloadJson("{}");
+        var payload = objectMapper.createObjectNode();
+        payload.put("sourceUrl", properties.baseUrl().toString());
+        payload.put("datasetVersion", datasetVersion());
+        payload.put("schools", schools);
+        payload.put("programs", programs);
+        payload.put("employees", employees);
+        payload.put("disciplines", disciplines);
+        entity.setPayloadJson(writeJson(payload));
         entity.setRefreshedAt(refreshedAt);
         entity.setExpiresAt(expiresAt);
         cacheEntryRepository.save(entity);

@@ -277,6 +277,17 @@ class DigitalUniversityJwtAuthenticationTests {
         return signingInput + "." + signature(signingInput);
     }
 
+    @Test
+    void exposesSyncStatusToAuthenticatedUserBeforeDirectoryProvisioning() throws Exception {
+        mockMvc.perform(get("/api/directory/sync-status")).andExpect(status().isUnauthorized());
+        var bearer = token(Map.of("sub", 9001, "email", "new.employee@astanait.edu.kz",
+                "roles", List.of("EMPLOYEE"), "exp", Instant.now().plusSeconds(300).getEpochSecond()));
+        mockMvc.perform(get("/api/directory/sync-status").header(HttpHeaders.AUTHORIZATION, "Bearer " + bearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("DISABLED"))
+                .andExpect(jsonPath("$.datasetVersion").value("production-v1"));
+    }
+
     private String signature(String signingInput) throws Exception {
         var mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));

@@ -1,11 +1,14 @@
 # ESyllabus backend
 
+Переход с тестового набора на рабочий Bridge: [очистка, импорт и восстановление](docs/BRIDGE_PRODUCTION_CUTOVER_RU.md).
+
 Backend-сервис для управления силлабусами, процессом согласования силлабусов, библиотечными заявками и интеграциями с Digital University и MegaPro.
 
 ## Кратко
 
 - Java 21, Spring Boot 4.0.3, Maven.
 - PostgreSQL для runtime, H2 для tests/local fallback.
+- Read-only JDBC-интеграция с MS SQL Server MegaPro и локальный кэш каталога.
 - Stateless authentication через Digital University Bearer JWT.
 - Basic Auth и тестовые `APP_USER_*` пользователи не используются.
 - OpenAPI доступен через `/swagger-ui.html` и `/v3/api-docs`.
@@ -88,5 +91,10 @@ Linux/macOS:
 | `DU_JWT_ENABLED` | Включить DU JWT validation. |
 | `DU_JWT_SECRET` | HMAC secret для DU JWT. |
 | `DU_CACHE_ENABLED` | Включить sync справочников DU. |
+| `MEGAPRO_DB_ENABLED` | Включить read-only импорт каталога MegaPro из MS SQL Server. |
+| `MEGAPRO_DB_URL` | JDBC URL MS SQL Server MegaPro. |
+| `MEGAPRO_DB_USER` | SQL login с правом только `SELECT`. |
+| `MEGAPRO_DB_PASSWORD` | Пароль MegaPro reader как protected secret. |
+| `MEGAPRO_DB_QUERY` | Один `SELECT` с каноническими алиасами каталога. |
 
 `DU_SERVICE_TOKEN` не используется: sync DU работает только через валидные пользовательские DU JWT, полученные от frontend.

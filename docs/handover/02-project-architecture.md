@@ -42,7 +42,7 @@ flowchart LR
     Backend -->|JPA| DB[("PostgreSQL")]
     Backend -->|Validate HMAC JWT locally| JWT["DU JWT secret"]
     Backend -->|User token, background sync| DU["Digital University Bridge API"]
-    Backend -->|Search/sync books| MegaPro["MegaPro API"]
+    Backend -->|Daily read-only catalog snapshot| MegaPro["MegaPro MS SQL"]
     Backend -->|/swagger-ui.html / /v3/api-docs| Swagger["OpenAPI / Swagger"]
 ```
 
@@ -174,7 +174,7 @@ stateDiagram-v2
 | Digital University `/api/v1/schools` | Школы | `schools` |
 | Digital University `/api/v1/education_programs` | Образовательные программы | `du_programs` |
 | Digital University `/api/v1/teacher_disciplines` | Дисциплины академической нагрузки | `courses` |
-| MegaPro demo catalog / будущая read-only DB replica | Книги по дисциплинам, языкам, ISBN и тегам | `megapro_cache` |
+| MegaPro MS SQL read-only catalog | Книги по дисциплинам, языкам, ISBN и тегам | `megapro_cache` |
 
 ## 12. Нефункциональные решения
 

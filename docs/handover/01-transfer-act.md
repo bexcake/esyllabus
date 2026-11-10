@@ -62,7 +62,7 @@
 | CI/CD variables | `TODO` | `POSTGRES_*`, `DU_JWT_SECRET`, `APP_PORT`, DU/MegaPro settings. |
 | Database credentials | `TODO` | PostgreSQL credentials. |
 | Digital University JWT secret | `TODO` | HMAC secret для валидации пользовательских JWT. |
-| MegaPro API credentials | `TODO` | Если включается внешняя MegaPro-интеграция. |
+| MegaPro read-only DB access | `TODO` | SQL Server TCP port, database name, protected reader credentials and canonical `SELECT`. |
 
 ## 6. Проверка перед передачей
 
@@ -81,4 +81,3 @@
 | --- | --- | --- | --- | --- |
 | Передающая сторона | `TODO` | `TODO` | `TODO` | `TODO` |
 | Принимающая сторона | `TODO` | `TODO` | `TODO` | `TODO` |
-

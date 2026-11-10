@@ -934,4 +934,3 @@ class ApplicationWorkflowIntegrationTests {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(value);
     }
 }
-

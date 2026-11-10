@@ -4,10 +4,15 @@ import java.time.Instant;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.Table;
 
 @Entity
-@Table(name = "megapro_cache")
+@Table(name = "megapro_cache", indexes = {
+        @Index(name = "idx_megapro_cache_course_id", columnList = "course_id"),
+        @Index(name = "idx_megapro_cache_external_id", columnList = "external_id"),
+        @Index(name = "idx_megapro_cache_synced_at", columnList = "synced_at")
+})
 public class MegaProResourceCacheEntity {
 
     @Id
@@ -17,34 +22,34 @@ public class MegaProResourceCacheEntity {
     @Column(length = 128, nullable = false)
     private String courseId;
 
-    @Column(length = 255, nullable = false)
+    @Column(length = 1000, nullable = false)
     private String discipline;
 
-    @Column(length = 2000)
+    @Column(length = 4000)
     private String disciplineTagsCsv;
 
-    @Column(length = 128)
+    @Column(length = 255)
     private String externalId;
 
-    @Column(length = 255, nullable = false)
+    @Column(length = 2000, nullable = false)
     private String title;
 
-    @Column(length = 255)
+    @Column(length = 2000)
     private String author;
 
-    @Column(length = 32)
+    @Column(length = 255)
     private String isbn;
 
     @Column(name = "publication_year", length = 16)
     private String publicationYear;
 
-    @Column(length = 1000)
+    @Column(length = 2000)
     private String url;
 
-    @Column(length = 64)
+    @Column(length = 255)
     private String type;
 
-    @Column(length = 32)
+    @Column(length = 128)
     private String language;
 
     @Column(nullable = false)

@@ -35,6 +35,7 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/api/me",
                                 "/api/auth/me",
+                                "/api/directory/sync-status",
                                 "/api/auth/access-denied"
                         ).authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/syllabi", "/api/syllabi/")

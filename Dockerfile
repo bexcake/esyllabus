@@ -10,6 +10,9 @@ COPY src src
 RUN chmod +x mvnw && ./mvnw -q -DskipTests package
 
 FROM eclipse-temurin:21-jre
+ARG APP_REVISION=unknown
+LABEL org.opencontainers.image.revision=$APP_REVISION
+ENV APP_VERSION=$APP_REVISION
 WORKDIR /app
 
 RUN apt-get update \

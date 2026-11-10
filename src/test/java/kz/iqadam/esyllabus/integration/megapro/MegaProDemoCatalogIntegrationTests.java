@@ -42,6 +42,8 @@ class MegaProDemoCatalogIntegrationTests {
                 .singleElement()
                 .extracting(LibraryService.BookSearchResult::language)
                 .isEqualTo("English");
+        assertThat(libraryService.searchBooks("%", 20)).isEmpty();
+        assertThat(libraryService.searchBooks("_", 20)).isEmpty();
 
         var status = libraryService.getCatalogStatus();
         assertThat(status.state()).isEqualTo("READY");

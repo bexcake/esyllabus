@@ -28,7 +28,8 @@ public record DigitalUniversityProperties(
             String refreshCron,
             Duration failureCooldown,
             int pageSize,
-            int maxPages
+            int maxPages,
+            String datasetVersion
     ) {
     }
 

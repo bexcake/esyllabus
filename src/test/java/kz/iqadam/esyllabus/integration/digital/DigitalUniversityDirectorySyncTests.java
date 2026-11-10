@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import java.time.Instant;
 import java.util.List;
+import java.util.stream.IntStream;
 import kz.iqadam.esyllabus.directory.model.StaffRole;
 import kz.iqadam.esyllabus.directory.persistence.SchoolRepository;
 import kz.iqadam.esyllabus.directory.persistence.StaffAssignmentRepository;
@@ -474,6 +475,54 @@ class DigitalUniversityDirectorySyncTests {
                 .containsExactly("7");
     }
 
+    @Test
+    void replacesFreshLegacyOrDifferentSourceMarkerWithoutWaitingForTtl() {
+        bridgeClient.schools = List.of(bridgeClient.school(7, 1001, "director@astanait.edu.kz"));
+        bridgeClient.employees = List.of(bridgeClient.employee(1001, 5001, "director@astanait.edu.kz", 7, "Lecturer"));
+        cacheService.refreshReferenceData("du-token", Instant.now());
+        assertThat(cacheService.getSyncStatus().state()).isEqualTo("READY");
+        assertThat(cacheService.getSyncStatus().employees()).isEqualTo(1);
+        for (var oldPayload : List.of("{}", "{\"sourceUrl\":\"https://test.invalid\",\"datasetVersion\":\"production-v1\"}",
+                "{\"sourceUrl\":\"https://bridge-du.astanait.edu.kz\",\"datasetVersion\":\"test-v1\"}")) {
+            var marker = cacheEntryRepository.findById("reference-data-v3").orElseThrow();
+            marker.setPayloadJson(oldPayload);
+            cacheEntryRepository.save(marker);
+            assertThat(cacheService.getSyncStatus().state()).isEqualTo("WAITING_FOR_TOKEN");
+            assertThat(cacheService.getSyncStatus().employees()).isZero();
+            cacheService.refreshReferenceDataIfStale("du-token");
+            assertThat(cacheService.getSyncStatus().state()).isEqualTo("READY");
+        }
+    }
+
+    @Test
+    void rejectsMalformedAndEmptySnapshotsWithoutDeletingExistingDirectory() {
+        bridgeClient.schools = List.of(bridgeClient.school(7, 1001, "director@astanait.edu.kz"));
+        cacheService.refreshReferenceData("du-token", Instant.now());
+        var previous = cacheEntryRepository.findById("reference-data-v3").orElseThrow().getRefreshedAt();
+        bridgeClient.employeeResponseOverride = JsonNodeFactory.instance.objectNode().put("error", "upstream failure");
+        assertThatThrownBy(() -> cacheService.refreshReferenceData("du-token", Instant.now()))
+                .hasMessageContaining("does not contain an array");
+        bridgeClient.reset();
+        assertThatThrownBy(() -> cacheService.refreshReferenceData("du-token", Instant.now()))
+                .hasMessageContaining("empty directory snapshot");
+        assertThat(schoolRepository.findById("7").orElseThrow().isActive()).isTrue();
+        assertThat(cacheEntryRepository.findById("reference-data-v3").orElseThrow().getRefreshedAt()).isEqualTo(previous);
+    }
+
+    @Test
+    void rejectsPageLimitWithoutTotalsInsteadOfAcceptingTruncatedDirectory() {
+        bridgeClient.schools = List.of(bridgeClient.school(7, 1001, "director@astanait.edu.kz"));
+        bridgeClient.employees = IntStream.range(1001, 1023)
+                .mapToObj(id -> bridgeClient.employee(id, id + 4000, "employee" + id + "@astanait.edu.kz", 7, "Lecturer"))
+                .toList();
+        bridgeClient.omitEmployeeTotals = true;
+        assertThatThrownBy(() -> cacheService.refreshReferenceData("du-token", Instant.now()))
+                .hasMessageContaining("maxPages=10");
+        assertThat(staffProfileRepository.count()).isZero();
+        assertThat(schoolRepository.count()).isZero();
+        assertThat(cacheEntryRepository.count()).isZero();
+    }
+
     @TestConfiguration
     static class TestConfig {
 
@@ -492,6 +541,8 @@ class DigitalUniversityDirectorySyncTests {
         private List<JsonNode> employees = List.of();
         private List<JsonNode> disciplines = List.of();
         private Integer reportedEmployeeTotal;
+        private JsonNode employeeResponseOverride;
+        private boolean omitEmployeeTotals;
 
         void reset() {
             schools = List.of();
@@ -499,6 +550,8 @@ class DigitalUniversityDirectorySyncTests {
             employees = List.of();
             disciplines = List.of();
             reportedEmployeeTotal = null;
+            employeeResponseOverride = null;
+            omitEmployeeTotals = false;
         }
 
         @Override
@@ -812,6 +865,9 @@ class DigitalUniversityDirectorySyncTests {
         }
 
         private JsonNode employeePage(int page, int size) {
+            if (employeeResponseOverride != null) {
+                return employeeResponseOverride;
+            }
             var response = json.objectNode();
             var normalizedSize = Math.max(1, size);
             var total = reportedEmployeeTotal == null ? employees.size() : reportedEmployeeTotal;
@@ -822,6 +878,10 @@ class DigitalUniversityDirectorySyncTests {
             response.put("number", page);
             response.put("totalElements", total);
             response.put("totalPages", (int) Math.ceil(total / (double) normalizedSize));
+            if (omitEmployeeTotals) {
+                response.remove("totalElements");
+                response.remove("totalPages");
+            }
             var data = response.putArray("data");
             employees.subList(from, to).forEach(data::add);
             return response;

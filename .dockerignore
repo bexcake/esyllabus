@@ -2,3 +2,6 @@ target
 .git
 .idea
 tmp
+.env
+.env.*
+backups

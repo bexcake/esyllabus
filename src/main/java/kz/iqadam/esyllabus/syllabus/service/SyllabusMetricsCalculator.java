@@ -5,11 +5,25 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Component;
+import kz.iqadam.esyllabus.syllabus.api.SyllabusSectionPolicyResponse;
 
 @Component
 public class SyllabusMetricsCalculator {
 
     private static final int CORE_SECTIONS_TOTAL = 17;
+
+    public SyllabusMetrics calculate(JsonNode content, SyllabusSectionPolicyResponse policy) {
+        var baseline = calculate(content);
+        var required = policy.sections().stream().filter(rule -> rule.enabled() && rule.required()).toList();
+        var requiredKeys = required.stream().map(SyllabusSectionPolicyResponse.SectionRule::key).collect(java.util.stream.Collectors.toSet());
+        var missing = baseline.missingSections().stream().filter(section -> requiredKeys.contains(section.key())).toList();
+        var additionalTotal = baseline.sectionsTotal() - CORE_SECTIONS_TOTAL;
+        var additionalCompleted = baseline.sectionsCompleted() - (CORE_SECTIONS_TOTAL - baseline.missingSections().size());
+        var total = required.size() + additionalTotal;
+        var completed = required.size() - missing.size() + additionalCompleted;
+        var progress = total == 0 ? 100 : Math.toIntExact(Math.round(completed * 100.0 / total));
+        return new SyllabusMetrics(progress, completed, total, missing);
+    }
 
     public SyllabusMetrics calculate(JsonNode content) {
         var coreCompletion = new ArrayList<Boolean>();

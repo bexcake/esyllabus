@@ -17,6 +17,7 @@ public record SyllabusResponse(
         List<SyllabusReviewerResponse> colleagueApprovals,
         String linkedLibraryRequestId,
         Instant updatedAt,
-        JsonNode content
+        JsonNode content,
+        SyllabusSectionPolicyResponse sectionPolicy
 ) {
 }

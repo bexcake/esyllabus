@@ -18,6 +18,7 @@ import java.util.Objects;
 import kz.iqadam.esyllabus.directory.service.DirectoryService;
 import kz.iqadam.esyllabus.security.CurrentUser;
 import kz.iqadam.esyllabus.syllabus.api.SyllabusResponse;
+import kz.iqadam.esyllabus.syllabus.api.SyllabusSectionPolicyResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -31,10 +32,12 @@ public class SyllabusPdfExportService {
 
     private final SyllabusService syllabusService;
     private final DirectoryService directoryService;
+    private final SyllabusSectionPolicyService sectionPolicyService;
 
-    public SyllabusPdfExportService(SyllabusService syllabusService, DirectoryService directoryService) {
+    public SyllabusPdfExportService(SyllabusService syllabusService, DirectoryService directoryService, SyllabusSectionPolicyService sectionPolicyService) {
         this.syllabusService = syllabusService;
         this.directoryService = directoryService;
+        this.sectionPolicyService = sectionPolicyService;
     }
 
     public byte[] exportSyllabus(CurrentUser user, String syllabusId) {
@@ -61,7 +64,7 @@ public class SyllabusPdfExportService {
     }
 
     private String buildHtml(SyllabusResponse syllabus, ExportLanguage language) {
-        var content = syllabus.content();
+        var content = sectionPolicyService.visibleContent(syllabus.content(), syllabus.sectionPolicy());
         var html = new StringBuilder(32_000);
 
         var documentStart = """
@@ -153,7 +156,7 @@ public class SyllabusPdfExportService {
 
         appendHeader(html, syllabus, content, directorDisplayName(syllabus, content), language);
         appendGeneralInformation(html, syllabus, content, language);
-        appendCourseOutcomes(html, content, language);
+        appendCourseOutcomes(html, content, language, syllabus.sectionPolicy());
         appendAbbreviations(html, content.path("abbreviations"), language);
         appendSchedule(html, content, language);
         appendCustomSections(html, content, language);
@@ -237,26 +240,35 @@ public class SyllabusPdfExportService {
         ), degreeAndProgram(content, language), language);
         appendRow(html, language.text("Курс, триместр", "Курс, триместр", "Year, trimester"), yearAndTrimester(content, language), language);
         appendRow(html, language.text("Язык обучения", "Оқыту тілі", "Language of Instruction"), directoryValue(text(content, "languageOfInstruction", ""), language), language);
-        appendRow(html, language.text(
-                "Лектор(ы) / преподаватель(и) /<br />контактная информация",
-                "Лектор(лар) / оқытушы(лар) /<br />байланыс ақпараты",
-                "Lecturer(s) / Instructors /<br />Instructor Contact Information"
-        ), instructors(content.path("instructors"), syllabus.ownerEmail()), language);
-        appendRow(html, language.text("Количество кредитов", "Кредит саны", "Number of Credits"), numberText(content.path("credits"), "0"), language);
-        appendRowHtml(html, language.text(
-                "Трудоемкость компонентов курса<br />и кредитов за триместр",
-                "Курс компоненттерінің жүктемесі<br />және триместр кредиттері",
-                "Workload of course components<br />and credits per trimester"
-        ), workloadTable(content.path("workload"), content.path("credits"), language));
-        appendRow(html, language.text("Пререквизиты", "Пререквизиттер", "Prerequisites"), localizedText(content, language, "prerequisites", ""), language);
-        appendRow(html, language.text("Постреквизиты", "Постреквизиттер", "Post requisites"), firstNonBlank(
-                localizedText(content, language, "postrequisites", ""),
-                text(content, "post requisites", "")
-        ), language);
+        if (sectionEnabled(syllabus.sectionPolicy(), "instructors")) {
+            appendRow(html, language.text(
+                    "Лектор(ы) / преподаватель(и) /<br />контактная информация",
+                    "Лектор(лар) / оқытушы(лар) /<br />байланыс ақпараты",
+                    "Lecturer(s) / Instructors /<br />Instructor Contact Information"
+            ), instructors(content.path("instructors"), syllabus.ownerEmail()), language);
+        }
+        if (sectionEnabled(syllabus.sectionPolicy(), "credits-workload")) {
+            appendRow(html, language.text("Количество кредитов", "Кредит саны", "Number of Credits"), numberText(content.path("credits"), "0"), language);
+            appendRowHtml(html, language.text(
+                    "Трудоемкость компонентов курса<br />и кредитов за триместр",
+                    "Курс компоненттерінің жүктемесі<br />және триместр кредиттері",
+                    "Workload of course components<br />and credits per trimester"
+            ), workloadTable(content.path("workload"), content.path("credits"), language));
+        }
+        if (sectionEnabled(syllabus.sectionPolicy(), "prerequisites-postrequisites")) {
+            appendRow(html, language.text("Пререквизиты", "Пререквизиттер", "Prerequisites"), localizedText(content, language, "prerequisites", ""), language);
+            appendRow(html, language.text("Постреквизиты", "Постреквизиттер", "Post requisites"), firstNonBlank(
+                    localizedText(content, language, "postrequisites", ""),
+                    text(content, "post requisites", "")
+            ), language);
+        }
         html.append("</tbody></table>");
     }
 
-    private void appendCourseOutcomes(StringBuilder html, JsonNode content, ExportLanguage language) {
+    private void appendCourseOutcomes(StringBuilder html, JsonNode content, ExportLanguage language, SyllabusSectionPolicyResponse policy) {
+        if (policy.sections().stream().noneMatch(rule -> rule.enabled() && java.util.Set.of(
+                "overview", "goals", "learning-outcomes", "teaching-methods", "grading-schema", "academic-integrity",
+                "resources", "technology-employed", "course-policies", "weekly-plan", "detailed-plan", "inclusion-statements").contains(rule.key()))) return;
         html.append("""
                 <table class="syllabus-table">
                     <colgroup>
@@ -270,32 +282,59 @@ public class SyllabusPdfExportService {
                 "2. Пәннің мақсаты, міндеттері және оқу нәтижелері",
                 "2. Goals, objectives and learning outcomes of the course"
         ))));
-        appendNumberedRow(html, "1.", language.text("Описание дисциплины", "Пән сипаттамасы", "Course Overview / Description"), renderText(localizedText(content, language, "overview", ""), language));
-        appendNumberedRow(html, "2.", language.text("Цели обучения", "Оқу мақсаттары", "Course Learning Goals"), renderList(localizedNode(content, language, "goals"), language.notProvided(), language));
-        appendNumberedRow(html, "3.", language.text("Результаты обучения", "Оқу нәтижелері", "Course Learning Outcomes"), renderList(localizedNode(content, language, "learningOutcomes"), language.notProvided(), language));
-        appendNumberedRow(html, "4.", language.text("Методы и формы обучения", "Оқыту әдістері мен нысандары", "Methods / forms of teaching"), renderList(localizedNode(content, language, "teachingMethods"), defaultTeachingMethods(language), language));
-        appendNumberedRow(html, "5.", language.text("Задания и система оценивания", "Тапсырмалар және бағалау жүйесі", "Coursework and Grading Scheme"), renderGradingSchema(content.path("gradingSchema"), language));
-        appendNumberedRow(html, "6.", language.text("Академическая честность", "Академиялық адалдық", "Academic Integrity"), renderText(firstNonBlank(
-                localizedText(content, language, "academicIntegrity", ""),
-                defaultAcademicIntegrity(language)
-        ), language));
-        appendNumberedRow(html, "7.", language.text("Учебные ресурсы", "Оқу ресурстары", "Learning resources"), renderResources(content.path("resources"), language));
-        appendNumberedRow(html, "8.", language.text("Используемые технологии", "Қолданылатын технологиялар", "Technology employed"), renderList(
-                localizedNode(content, language, "technologyEmployed"),
-                language.text("Система управления обучением: Moodle (moodle.astanait.edu.kz).", "Оқытуды басқару жүйесі: Moodle (moodle.astanait.edu.kz).", "Learning Management System: Moodle (moodle.astanait.edu.kz)."),
-                language
-        ));
-        appendNumberedRow(html, "9.", language.text("Политики дисциплины", "Пән саясаты", "Course Policies"), renderCoursePolicies(content, language));
-        appendNumberedRow(html, "10.", language.text("Расписание дисциплины", "Пән кестесі", "Course Schedule"), renderText(language.text(
-                "См. раздел «Расписание дисциплины» ниже.",
-                "Төмендегі «Пән кестесі» бөлімін қараңыз.",
-                "See the Course Schedule section below."
-        ), language));
-        appendNumberedRow(html, "11.", language.text("Инклюзивность", "Инклюзивтілік қағидалары", "Syllabus Inclusion Statements"), renderText(firstNonBlank(
-                localizedText(content, language, "inclusionStatements", ""),
-                defaultInclusionStatements(language)
-        ), language));
+        if (sectionEnabled(policy, "overview")) {
+            appendNumberedRow(html, "1.", language.text("Описание дисциплины", "Пән сипаттамасы", "Course Overview / Description"), renderText(localizedText(content, language, "overview", ""), language));
+        }
+        if (sectionEnabled(policy, "goals")) {
+            appendNumberedRow(html, "2.", language.text("Цели обучения", "Оқу мақсаттары", "Course Learning Goals"), renderList(localizedNode(content, language, "goals"), language.notProvided(), language));
+        }
+        if (sectionEnabled(policy, "learning-outcomes")) {
+            appendNumberedRow(html, "3.", language.text("Результаты обучения", "Оқу нәтижелері", "Course Learning Outcomes"), renderList(localizedNode(content, language, "learningOutcomes"), language.notProvided(), language));
+        }
+        if (sectionEnabled(policy, "teaching-methods")) {
+            appendNumberedRow(html, "4.", language.text("Методы и формы обучения", "Оқыту әдістері мен нысандары", "Methods / forms of teaching"), renderList(localizedNode(content, language, "teachingMethods"), defaultTeachingMethods(language), language));
+        }
+        if (sectionEnabled(policy, "grading-schema")) {
+            appendNumberedRow(html, "5.", language.text("Задания и система оценивания", "Тапсырмалар және бағалау жүйесі", "Coursework and Grading Scheme"), renderGradingSchema(content.path("gradingSchema"), language));
+        }
+        if (sectionEnabled(policy, "academic-integrity")) {
+            appendNumberedRow(html, "6.", language.text("Академическая честность", "Академиялық адалдық", "Academic Integrity"), renderText(firstNonBlank(
+                    localizedText(content, language, "academicIntegrity", ""),
+                    defaultAcademicIntegrity(language)
+            ), language));
+        }
+        if (sectionEnabled(policy, "resources")) {
+            appendNumberedRow(html, "7.", language.text("Учебные ресурсы", "Оқу ресурстары", "Learning resources"), renderResources(content.path("resources"), language));
+        }
+        if (sectionEnabled(policy, "technology-employed")) {
+            appendNumberedRow(html, "8.", language.text("Используемые технологии", "Қолданылатын технологиялар", "Technology employed"), renderList(
+                    localizedNode(content, language, "technologyEmployed"),
+                    language.text("Система управления обучением: Moodle (moodle.astanait.edu.kz).", "Оқытуды басқару жүйесі: Moodle (moodle.astanait.edu.kz).", "Learning Management System: Moodle (moodle.astanait.edu.kz)."),
+                    language
+            ));
+        }
+        if (sectionEnabled(policy, "course-policies")) {
+            appendNumberedRow(html, "9.", language.text("Политики дисциплины", "Пән саясаты", "Course Policies"), renderCoursePolicies(content, language));
+        }
+        if ((sectionEnabled(policy, "weekly-plan") || sectionEnabled(policy, "detailed-plan"))) {
+            appendNumberedRow(html, "10.", language.text("Расписание дисциплины", "Пән кестесі", "Course Schedule"), renderText(language.text(
+                    "См. раздел «Расписание дисциплины» ниже.",
+                    "Төмендегі «Пән кестесі» бөлімін қараңыз.",
+                    "See the Course Schedule section below."
+            ), language));
+        }
+        if (sectionEnabled(policy, "inclusion-statements")) {
+            appendNumberedRow(html, "11.", language.text("Инклюзивность", "Инклюзивтілік қағидалары", "Syllabus Inclusion Statements"), renderText(firstNonBlank(
+                    localizedText(content, language, "inclusionStatements", ""),
+                    defaultInclusionStatements(language)
+            ), language));
+        }
         html.append("</tbody></table>");
+    }
+
+    private boolean sectionEnabled(SyllabusSectionPolicyResponse policy, String key) {
+        return policy.sections().stream().filter(rule -> key.equals(rule.key())).findFirst()
+                .map(SyllabusSectionPolicyResponse.SectionRule::enabled).orElse(true);
     }
 
     private void appendAbbreviations(StringBuilder html, JsonNode abbreviations, ExportLanguage language) {
@@ -1039,13 +1078,17 @@ public class SyllabusPdfExportService {
                 "C:\\Windows\\Fonts\\times.ttf",
                 "C:\\Windows\\Fonts\\DejaVuSerif.ttf",
                 "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
-                "/usr/share/fonts/dejavu/DejaVuSerif.ttf"
+                "/usr/share/fonts/dejavu/DejaVuSerif.ttf",
+                "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
+                "/Library/Fonts/Times New Roman.ttf"
         );
         registerFont(builder, "DejaVu Sans",
                 "C:\\Windows\\Fonts\\arial.ttf",
                 "C:\\Windows\\Fonts\\DejaVuSans.ttf",
                 "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-                "/usr/share/fonts/dejavu/DejaVuSans.ttf"
+                "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+                "/System/Library/Fonts/Supplemental/Arial.ttf",
+                "/Library/Fonts/Arial.ttf"
         );
     }
 

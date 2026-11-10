@@ -72,7 +72,7 @@ public class DigitalUniversityBearerAuthenticationFilter extends OncePerRequestF
                     response,
                     HttpServletResponse.SC_UNAUTHORIZED,
                     "INVALID_TOKEN",
-                    "Invalid Digital University bearer token"
+                    "Authentication failed"
             );
         }
     }

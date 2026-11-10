@@ -155,7 +155,7 @@ class DigitalUniversityJwtAuthenticationTests {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("INVALID_TOKEN"))
-                .andExpect(jsonPath("$.message").value("Invalid Digital University bearer token"));
+                .andExpect(jsonPath("$.message").value("Authentication failed"));
     }
 
     @Test
@@ -171,7 +171,7 @@ class DigitalUniversityJwtAuthenticationTests {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token + "broken"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("INVALID_TOKEN"))
-                .andExpect(jsonPath("$.message").value("Invalid Digital University bearer token"));
+                .andExpect(jsonPath("$.message").value("Authentication failed"));
     }
 
     @Test
@@ -183,7 +183,7 @@ class DigitalUniversityJwtAuthenticationTests {
                         .header(HttpHeaders.AUTHORIZATION, "Basic " + credentials))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"))
-                .andExpect(jsonPath("$.message").value("Digital University bearer token is required"))
+                .andExpect(jsonPath("$.message").value("Authentication is required"))
                 .andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
     }
 
@@ -201,7 +201,7 @@ class DigitalUniversityJwtAuthenticationTests {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"))
-                .andExpect(jsonPath("$.message").value("Current Digital University user does not have access to this resource"));
+                .andExpect(jsonPath("$.message").value("Access denied"));
     }
 
     @Test
@@ -226,6 +226,48 @@ class DigitalUniversityJwtAuthenticationTests {
         mockMvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"));
+    }
+
+    @Test
+    void sendsSecurityHeadersOnPublicAndAuthenticationErrorResponses() throws Exception {
+        for (var path : List.of("/api/public/health", "/api/courses")) {
+            mockMvc.perform(get(path).secure(true))
+                    .andExpect(header().string("Strict-Transport-Security", "max-age=31536000"))
+                    .andExpect(header().string("X-Frame-Options", "SAMEORIGIN"))
+                    .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                    .andExpect(header().string("Content-Security-Policy", containsString("frame-ancestors 'self'")))
+                    .andExpect(header().string("Referrer-Policy", "no-referrer"));
+        }
+        mockMvc.perform(get("/api/courses").secure(true).header(HttpHeaders.AUTHORIZATION, "Bearer invalid"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("Authentication failed"))
+                .andExpect(header().exists("Content-Security-Policy"))
+                .andExpect(header().exists("Strict-Transport-Security"));
+    }
+
+    @Test
+    void doesNotSendHstsOverPlainHttp() throws Exception {
+        mockMvc.perform(get("/api/public/health"))
+                .andExpect(status().isOk()).andExpect(header().doesNotExist("Strict-Transport-Security"));
+    }
+
+    @Test
+    void doesNotGrantTeachingRightsWhenVerifiedTokenHasNoRole() throws Exception {
+        var token = token(Map.of("sub", 9010, "email", "employee-without-role@example.test",
+                "exp", Instant.now().plusSeconds(300).getEpochSecond()));
+        mockMvc.perform(get("/api/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.roles[0]").value("EMPLOYEE"));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/syllabi")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void preservesAllVerifiedRolesWhenDirectoryIntegrationIsDisabled() throws Exception {
+        var token = token(Map.of("sub", 9011, "email", "multi-role@example.test",
+                "roles", List.of("librarian", "teacher"), "exp", Instant.now().plusSeconds(300).getEpochSecond()));
+        mockMvc.perform(get("/api/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.roles", org.hamcrest.Matchers.containsInAnyOrder("LIBRARIAN", "TEACHER")));
     }
 
     private String token(Map<String, Object> claims) throws Exception {

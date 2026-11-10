@@ -46,6 +46,13 @@ public class SyllabusEntity {
     @Column(nullable = false)
     private String contentJson;
 
+    @Column(columnDefinition = "text")
+    private String sectionPolicyJson;
+
+    public String getSectionPolicyJson() { return sectionPolicyJson; }
+
+    public void setSectionPolicyJson(String sectionPolicyJson) { this.sectionPolicyJson = sectionPolicyJson; }
+
     @Column(nullable = false)
     private int progress;
 

@@ -9,6 +9,7 @@ import kz.iqadam.esyllabus.syllabus.service.SyllabusReviewValidationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.security.access.AccessDeniedException;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
@@ -55,6 +57,13 @@ public class ApiExceptionHandler {
         var message = normalized(exception.getReason());
         if (message == null) {
             message = reasonPhrase(status);
+        }
+        if (status.value() == 401) message = "Authentication is required";
+        if (status.value() == 403) message = "Access denied";
+        if (status.is5xxServerError()) {
+            log.warn("api_service_failure path={} requestId={} status={}", request.getRequestURI(),
+                    HttpRequestLoggingFilter.requestId(request), status.value(), exception);
+            message = status.value() == 503 ? "Service is temporarily unavailable" : "Unable to process the request";
         }
 
         return ResponseEntity.status(status)
@@ -133,10 +142,7 @@ public class ApiExceptionHandler {
     ) {
         if (exception instanceof ErrorResponse springError) {
             var status = springError.getStatusCode();
-            var message = normalized(springError.getBody().getDetail());
-            if (message == null) {
-                message = reasonPhrase(status);
-            }
+            var message = reasonPhrase(status);
             return ResponseEntity.status(status)
                     .body(error(errorCode(status), message, Collections.emptyMap(), request));
         }
@@ -155,6 +161,18 @@ public class ApiExceptionHandler {
                 Collections.emptyMap(),
                 request
         ));
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ApiErrorResponse> handleAccessDenied(AccessDeniedException exception, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(error("ACCESS_DENIED", "Access denied", Collections.emptyMap(), request));
+    }
+
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    public ResponseEntity<ApiErrorResponse> handleConcurrentUpdate(OptimisticLockingFailureException exception, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(error("CONFLICT",
+                "The data has changed. Reload it before saving", Collections.emptyMap(), request));
     }
 
     private ApiErrorResponse error(

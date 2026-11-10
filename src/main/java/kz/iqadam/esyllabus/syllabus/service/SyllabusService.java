@@ -57,6 +57,7 @@ public class SyllabusService {
     private final SyllabusMetricsCalculator metricsCalculator;
     private final DirectoryService directoryService;
     private final LibraryRequestService libraryRequestService;
+    private final SyllabusSectionPolicyService sectionPolicyService;
 
     public SyllabusService(
             CourseRepository courseRepository,
@@ -65,7 +66,8 @@ public class SyllabusService {
             SyllabusContentFactory contentFactory,
             SyllabusMetricsCalculator metricsCalculator,
             DirectoryService directoryService,
-            LibraryRequestService libraryRequestService
+            LibraryRequestService libraryRequestService,
+            SyllabusSectionPolicyService sectionPolicyService
     ) {
         this.courseRepository = courseRepository;
         this.syllabusRepository = syllabusRepository;
@@ -74,6 +76,7 @@ public class SyllabusService {
         this.metricsCalculator = metricsCalculator;
         this.directoryService = directoryService;
         this.libraryRequestService = libraryRequestService;
+        this.sectionPolicyService = sectionPolicyService;
     }
 
     @Transactional(readOnly = true)
@@ -110,7 +113,9 @@ public class SyllabusService {
     public List<MySyllabusCardResponse> getMySyllabi(CurrentUser user) {
         return syllabusRepository.findByOwnerEmailOrderByUpdatedAtDesc(user.email()).stream()
                 .sorted(SyllabusOrdering.personalSyllabi())
-                .map(item -> new MySyllabusCardResponse(
+                .map(item -> {
+                    var metrics = metricsCalculator.calculate(readContent(item), sectionPolicyService.effectivePolicy(item));
+                    return new MySyllabusCardResponse(
                         item.getId(),
                         item.getCourseId(),
                         item.getTitle(),
@@ -118,10 +123,11 @@ public class SyllabusService {
                         item.getProgram(),
                         CARD_DATE_TIME.format(item.getUpdatedAt()),
                         item.getStatus().frontendValue(),
-                        item.getProgress(),
-                        item.getSectionsCompleted(),
-                        item.getSectionsTotal()
-                ))
+                        metrics.progress(),
+                        metrics.sectionsCompleted(),
+                        metrics.sectionsTotal()
+                    );
+                })
                 .toList();
     }
 
@@ -148,6 +154,7 @@ public class SyllabusService {
     }
 
     public SyllabusResponse createSyllabus(CurrentUser user, SyllabusCreateRequest request) {
+        assertCanAuthor(user);
         var courseId = normalized(request.courseId());
         if (courseId != null) {
             var existing = syllabusRepository.findTopByOwnerEmailAndCourseIdOrderByUpdatedAtDesc(user.email(), courseId);
@@ -270,7 +277,8 @@ public class SyllabusService {
         var syllabus = findSyllabus(syllabusId);
         assertCanEdit(user, syllabus);
 
-        var metrics = metricsCalculator.calculate(readContent(syllabus));
+        var policy = sectionPolicyService.effectivePolicy(syllabus);
+        var metrics = metricsCalculator.calculate(readContent(syllabus), policy);
         if (!metrics.readyForReview()) {
             throw new SyllabusReviewValidationException(
                     "Syllabus is not complete yet. Fill all required sections before sending to review.",
@@ -284,6 +292,10 @@ public class SyllabusService {
         }
         syllabus.setApprovedReviewerUsernamesCsv("");
         syllabus.setReviewComment(null);
+        sectionPolicyService.snapshot(syllabus, policy);
+        syllabus.setProgress(metrics.progress());
+        syllabus.setSectionsCompleted(metrics.sectionsCompleted());
+        syllabus.setSectionsTotal(metrics.sectionsTotal());
         syllabus.setStatus(reviewerUsernames(syllabus).isEmpty()
                 ? SyllabusStatus.PENDING_DIRECTOR_REVIEW
                 : SyllabusStatus.PENDING_COLLEAGUE_CONFIRMATION);
@@ -360,6 +372,10 @@ public class SyllabusService {
     ) {
         var syllabus = findSyllabus(syllabusId);
         assertCanEdit(user, syllabus);
+        if (sectionPolicyService.effectivePolicy(syllabus).sections().stream()
+                .anyMatch(rule -> "resources".equals(rule.key()) && !rule.enabled())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Resources section is disabled for this school");
+        }
 
         var resources = request.books() == null ? List.<ImportLibraryResourcesRequest.LibraryBookItem>of() : request.books();
         if (resources.isEmpty()) {
@@ -414,8 +430,11 @@ public class SyllabusService {
     }
 
     private void syncSyllabusFromContent(SyllabusEntity syllabus, JsonNode content) {
-        var normalized = normalizeContent(content);
-        var metrics = metricsCalculator.calculate(normalized);
+        var policy = sectionPolicyService.effectivePolicy(syllabus);
+        var preserved = syllabus.getContentJson() == null ? content
+                : sectionPolicyService.preserveHiddenContent(content, readContent(syllabus), policy);
+        var normalized = normalizeContent(preserved);
+        var metrics = metricsCalculator.calculate(normalized, policy);
         syllabus.setTitle(textOrFallback(normalized, "title", syllabus.getTitle(), "Untitled syllabus"));
         syllabus.setCode(textOrFallback(normalized, "code", syllabus.getCode(), "UNSET"));
         syllabus.setProgram(textOrFallback(normalized, "program", syllabus.getProgram(), "Program is not set"));
@@ -446,7 +465,7 @@ public class SyllabusService {
     private String synchronizeApprovedSyllabusLibraryRequest(SyllabusEntity syllabus) {
         var owner = directoryService.getRequiredStaffProfile(syllabus.getOwnerEmail());
         var course = syllabus.getCourseId() == null ? null : findCourse(syllabus.getCourseId());
-        var content = readContent(syllabus);
+        var content = sectionPolicyService.visibleContent(readContent(syllabus), sectionPolicyService.effectivePolicy(syllabus));
         var items = buildApprovedSyllabusItems(syllabus, course, content);
 
         return libraryRequestService.synchronizeApprovedSyllabusRequest(
@@ -607,11 +626,18 @@ public class SyllabusService {
     }
 
     private void assertCanEdit(CurrentUser user, SyllabusEntity syllabus) {
+        assertCanAuthor(user);
         if (!syllabus.getOwnerEmail().equalsIgnoreCase(user.email())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only owner can edit syllabus");
         }
         if (syllabus.getStatus() != SyllabusStatus.DRAFT) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only draft syllabi can be edited");
+        }
+    }
+
+    private void assertCanAuthor(CurrentUser user) {
+        if (!user.hasAnyRole("TEACHER", "DIRECTOR")) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
         }
     }
 
@@ -729,20 +755,24 @@ public class SyllabusService {
     }
 
     private SyllabusResponse toResponse(SyllabusEntity entity) {
+        var policy = sectionPolicyService.effectivePolicy(entity);
+        var content = readContent(entity);
+        var metrics = metricsCalculator.calculate(content, policy);
         return new SyllabusResponse(
                 entity.getId(),
                 entity.getCourseId(),
                 entity.getOwnerEmail(),
                 entity.getDirectorUsername(),
                 entity.getStatus().frontendValue(),
-                entity.getProgress(),
-                entity.getSectionsCompleted(),
-                entity.getSectionsTotal(),
+                metrics.progress(),
+                metrics.sectionsCompleted(),
+                metrics.sectionsTotal(),
                 entity.getReviewComment(),
                 reviewerResponses(entity),
                 entity.getLinkedLibraryRequestId(),
                 entity.getUpdatedAt(),
-                readContent(entity)
+                content,
+                policy
         );
     }
 

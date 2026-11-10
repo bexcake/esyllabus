@@ -3,10 +3,13 @@ package kz.iqadam.esyllabus.security;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
+import org.springframework.security.web.header.writers.StaticHeadersWriter;
 
 @Configuration
 public class SecurityConfig {
@@ -34,11 +37,24 @@ public class SecurityConfig {
                                 "/api/auth/me",
                                 "/api/auth/access-denied"
                         ).authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/syllabi", "/api/syllabi/")
+                        .hasAnyRole("TEACHER", "DIRECTOR")
                         .requestMatchers("/api/**").hasAnyRole("TEACHER", "DIRECTOR", "LIBRARIAN")
                         .anyRequest().authenticated()
                 )
                 .httpBasic(httpBasic -> httpBasic.disable())
                 .formLogin(formLogin -> formLogin.disable())
+                .headers(headers -> headers
+                        .httpStrictTransportSecurity(hsts -> hsts
+                                .maxAgeInSeconds(31536000)
+                                .includeSubDomains(false))
+                        .contentSecurityPolicy(csp -> csp.policyDirectives(
+                                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                                        + "img-src 'self' data:; font-src 'self'; connect-src 'self'; "
+                                        + "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"))
+                        .frameOptions(frame -> frame.sameOrigin())
+                        .referrerPolicy(referrer -> referrer.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER))
+                        .addHeaderWriter(new StaticHeadersWriter("Permissions-Policy", "camera=(), microphone=(), geolocation=()")))
                 .addFilterBefore(digitalUniversityBearerAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                 .exceptionHandling(exceptionHandling -> exceptionHandling
                         .authenticationEntryPoint((request, response, exception) -> securityErrorResponseWriter.write(
@@ -46,14 +62,14 @@ public class SecurityConfig {
                                 response,
                                 HttpServletResponse.SC_UNAUTHORIZED,
                                 "AUTH_REQUIRED",
-                                "Digital University bearer token is required"
+                                "Authentication is required"
                         ))
                         .accessDeniedHandler((request, response, exception) -> securityErrorResponseWriter.write(
                                 request,
                                 response,
                                 HttpServletResponse.SC_FORBIDDEN,
                                 "ACCESS_DENIED",
-                                "Current Digital University user does not have access to this resource"
+                                "Access denied"
                         )))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(csrf -> csrf.disable());

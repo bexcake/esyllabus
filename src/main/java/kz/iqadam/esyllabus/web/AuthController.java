@@ -62,7 +62,7 @@ public class AuthController {
 
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
                 .body(Map.of(
-                        "message", "Access is allowed only for teachers, directors, librarians, and students",
+                        "message", "Access denied",
                         "email", Objects.toString(email, "anonymous")
                 ));
     }
@@ -70,8 +70,7 @@ public class AuthController {
     @GetMapping("/")
     public Map<String, String> home() {
         return Map.of(
-                "message", "ESyllabus service is running",
-                "authentication", "Digital University Bearer JWT"
+                "status", "ok"
         );
     }
 }

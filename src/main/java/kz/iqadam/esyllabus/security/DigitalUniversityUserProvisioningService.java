@@ -68,11 +68,14 @@ public class DigitalUniversityUserProvisioningService {
     @Transactional
     public AuthenticatedUser provision(DigitalUniversityJwtClaims claims, String bearerToken) {
         if (!properties.enabled()) {
-            var role = claims.roles().isEmpty() ? "TEACHER" : claims.roles().iterator().next();
+            var roles = claims.roles().stream().map(RoleNormalizer::normalizeRole)
+                    .filter(role -> !role.isBlank())
+                    .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+            if (roles.isEmpty()) roles.add("EMPLOYEE");
             return new AuthenticatedUser(
                     claims.principal(),
                     claims.displayName(),
-                    Set.of(RoleNormalizer.normalizeRole(role)),
+                    Set.copyOf(roles),
                     null,
                     claims.userId(),
                     claims.principal(),

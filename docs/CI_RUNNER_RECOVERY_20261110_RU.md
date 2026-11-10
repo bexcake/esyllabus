@@ -30,4 +30,7 @@ Pipeline `4046` остановился до сборки: `/opt/esyllabus` пр�
 
 Результаты количества записей и состояния PostgreSQL находятся в `/home/gitlab-runner/esyllabus-ops/verification-<job-id>/`. Успешный commit записывается в `/opt/esyllabus/.deployed-revision`. Проверка полноценного входа через DU требует действующего пользовательского токена и выполняется отдельно; CI не подставляет тестовые учётные записи.
 
-Внешний nginx домена управляется отдельно от backend: заголовки публичных HTML/JS/CSS нужно проверять после выкладки по инструкции `SECURITY_AND_SECTION_SETTINGS_20261110_RU.md`.
+Nginx frontend-контейнера управляется отдельно от backend: он находится на `10.1.18.8`,
+Compose — `/home/vm/syllabus/docker-compose.yml`. Заголовки публичных HTML/JS/CSS
+выложены и проверены 10 ноября 2026 года. Их конфигурация и откат описаны в
+[инструкции frontend](../deploy/frontend/README.md); backend CI этот контейнер не обновляет.

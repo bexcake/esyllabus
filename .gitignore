@@ -34,3 +34,7 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Python helpers ###
+__pycache__/
+*.py[cod]

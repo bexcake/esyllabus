@@ -60,8 +60,9 @@ curl http://<host>:<APP_PORT>/api/public/health
 | `DU_JWT_ENABLED` | Yes | `true` | Включить DU JWT validation. |
 | `DU_JWT_SECRET` | Yes | `***` | Передавать секретно. |
 | `DU_CACHE_ENABLED` | Recommended | `true` | Включить sync справочников. |
-| `DU_CACHE_REFRESH_INTERVAL` | Optional | `24h` | TTL локального marker. |
-| `DU_CACHE_REFRESH_CRON` | Optional | `0 0 3 * * *` | Ежедневный sync в 03:00. |
+| `DU_CACHE_REFRESH_INTERVAL` | Optional | `7d` | Интервал обновления справочников. |
+| `DU_CACHE_REFRESH_CRON` | Optional | `0 0 * * * *` | Проверка срока ежечасно; обращение к Bridge только при устаревшем кэше. |
+| `DU_SYNC_BEARER_TOKEN` | Optional | Secret | Служебный токен Bridge для обновления без пользовательских входов. |
 | `DU_CACHE_PAGE_SIZE` | Optional | `200` | Page size DU employees and teacher disciplines. |
 | `DU_CACHE_MAX_PAGES` | Optional | `50` | Защита от бесконечной пагинации. |
 | `DU_CACHE_DATASET_VERSION` | Recommended | `production-v1` | Версия источника; смена принудительно обновляет кэш при следующем пользовательском JWT. |

@@ -89,7 +89,8 @@ class HttpDigitalUniversityBridgeClientTests {
                         Duration.ofMinutes(15),
                         100,
                         50,
-                        "test-v1"
+                        "test-v1",
+                        null
                 ),
                 new DigitalUniversityProperties.Jwt(
                         true,

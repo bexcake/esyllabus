@@ -781,8 +781,8 @@ public class SyllabusPdfExportService {
     private String approvalRole(String directorName, ExportLanguage language) {
         var director = normalized(directorName);
         return director == null
-                ? language.text("Директор школы / декан", "Мектеп директоры / декан", "Director / Dean")
-                : language.text("Директор школы: ", "Мектеп директоры: ", "By Director ") + director;
+                ? language.text("Декан школы", "Мектеп деканы", "Dean of School")
+                : language.text("Декан школы: ", "Мектеп деканы: ", "Dean of School: ") + director;
     }
 
     private String degreeAndProgram(JsonNode content, ExportLanguage language) {

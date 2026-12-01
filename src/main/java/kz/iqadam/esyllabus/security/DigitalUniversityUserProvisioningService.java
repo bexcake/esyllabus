@@ -230,29 +230,6 @@ public class DigitalUniversityUserProvisioningService {
     }
 
     @Transactional(readOnly = true)
-    public List<StaffProfileEntity> getDigitalUniversityEmployees() {
-        return staffProfileRepository.findAll().stream()
-                .filter(profile -> profile.getDuEmployeeId() != null)
-                .toList();
-    }
-
-    @Transactional(readOnly = true)
-    public List<SchoolEntity> getDigitalUniversitySchools() {
-        return schoolRepository.findAll().stream()
-                .filter(school -> school.getDuSyncedAt() != null)
-                .toList();
-    }
-
-    @Transactional
-    public void markEmployeeDeleted(StaffProfileEntity employee, Instant deletedAt) {
-        employee.setDuDeletedAt(deletedAt);
-        staffAssignmentRepository.findByStaffProfileIdOrderBySchoolIdAscPositionTitleAsc(employee.getId())
-                .stream()
-                .filter(assignment -> assignment.getDeletedAt() == null)
-                .forEach(assignment -> assignment.setDeletedAt(deletedAt));
-    }
-
-    @Transactional(readOnly = true)
     public List<StaffAssignmentResponse> getSchoolAssignmentResponses(String staffProfileId) {
         return staffAssignmentRepository.findByStaffProfileIdOrderBySchoolIdAscPositionTitleAsc(staffProfileId)
                 .stream()
@@ -856,6 +833,9 @@ public class DigitalUniversityUserProvisioningService {
                 Objects.toString(normalized(node.path("nameEn").asText(null)), ""),
                 Objects.toString(normalized(node.path("nameRu").asText(null)), ""),
                 Objects.toString(normalized(node.path("nameKk").asText(null)), ""),
+                Objects.toString(normalized(node.path("en").asText(null)), ""),
+                Objects.toString(normalized(node.path("ru").asText(null)), ""),
+                Objects.toString(normalized(node.path("kk").asText(null)), ""),
                 Objects.toString(normalized(node.path("name").asText(null)), "")
         )).toLowerCase(Locale.ROOT);
     }

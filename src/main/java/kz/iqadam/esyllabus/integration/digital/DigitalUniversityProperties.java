@@ -29,7 +29,8 @@ public record DigitalUniversityProperties(
             Duration failureCooldown,
             int pageSize,
             int maxPages,
-            String datasetVersion
+            String datasetVersion,
+            String syncBearerToken
     ) {
     }
 

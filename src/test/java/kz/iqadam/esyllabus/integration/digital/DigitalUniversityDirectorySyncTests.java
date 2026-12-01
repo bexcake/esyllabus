@@ -17,6 +17,8 @@ import kz.iqadam.esyllabus.syllabus.persistence.CourseRepository;
 import kz.iqadam.esyllabus.web.DigitalUniversityCachedEmployeeController;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -65,8 +67,15 @@ class DigitalUniversityDirectorySyncTests {
     @Autowired
     private DigitalUniversityCachedEmployeeController cachedEmployeeController;
 
+    @Autowired
+    private kz.iqadam.esyllabus.syllabus.service.SyllabusService syllabusService;
+
+    @Autowired
+    private kz.iqadam.esyllabus.syllabus.persistence.SyllabusRepository syllabusRepository;
+
     @BeforeEach
     void cleanDatabase() {
+        syllabusRepository.deleteAll();
         cacheEntryRepository.deleteAll();
         courseRepository.deleteAll();
         programRepository.deleteAll();
@@ -77,7 +86,7 @@ class DigitalUniversityDirectorySyncTests {
     }
 
     @Test
-    void synchronizesCompleteSnapshotAndSoftDeletesMissingRecords() {
+    void upsertsSnapshotAndPreservesMissingRecords() {
         bridgeClient.schools = List.of(
                 bridgeClient.school(7, 1001, "director@astanait.edu.kz"),
                 bridgeClient.school(8, 2001, "second.director@astanait.edu.kz")
@@ -111,6 +120,11 @@ class DigitalUniversityDirectorySyncTests {
         assertThat(staffProfileRepository.findByDuEmployeeId(1006L).orElseThrow().isActive()).isFalse();
         assertThat(courseRepository.findById("du-subject-501")).isPresent();
 
+        var author = new kz.iqadam.esyllabus.security.CurrentUser(
+                "lecturer@astanait.edu.kz", java.util.Set.of("TEACHER"));
+        var syllabus = syllabusService.createSyllabus(author,
+                new kz.iqadam.esyllabus.syllabus.api.SyllabusCreateRequest("du-subject-502"));
+
         bridgeClient.schools = List.of(bridgeClient.school(7, 1001, "director@astanait.edu.kz"));
         bridgeClient.programs = List.of(
                 bridgeClient.program(70, 7, "CS"),
@@ -130,24 +144,30 @@ class DigitalUniversityDirectorySyncTests {
 
         cacheService.refreshReferenceData("du-token", Instant.parse("2026-07-23T03:00:00Z"));
 
-        assertThat(schoolRepository.findById("8").orElseThrow().isActive()).isFalse();
-        assertThat(schoolRepository.findById("8").orElseThrow().getDuDeletedAt()).isNotNull();
-        assertThat(programRepository.findByExternalProgramId(80L).orElseThrow().isActive()).isFalse();
-        assertThat(programRepository.findByExternalProgramId(80L).orElseThrow().getDeletedAt()).isNotNull();
-        assertThat(staffProfileRepository.findByDuEmployeeId(1003L).orElseThrow().isActive()).isFalse();
-        assertThat(courseRepository.findById("du-subject-502").orElseThrow().isActive()).isFalse();
+        assertThat(schoolRepository.findById("8").orElseThrow().isActive()).isTrue();
+        assertThat(schoolRepository.findById("8").orElseThrow().getDuDeletedAt()).isNull();
+        assertThat(programRepository.findByExternalProgramId(80L).orElseThrow().isActive()).isTrue();
+        assertThat(programRepository.findByExternalProgramId(80L).orElseThrow().getDeletedAt()).isNull();
+        assertThat(staffProfileRepository.findByDuEmployeeId(1003L).orElseThrow().isActive()).isTrue();
+        assertThat(courseRepository.findById("du-subject-502").orElseThrow().isActive()).isTrue();
+        assertThat(syllabusService.getSyllabus(author, syllabus.id()).content()).isEqualTo(syllabus.content());
+        assertThat(syllabusService.getCourses(author, null, null, null, null))
+                .anySatisfy(course -> {
+                    assertThat(course.id()).isEqualTo("du-subject-502");
+                    assertThat(course.syllabusId()).isEqualTo(syllabus.id());
+                });
 
         assertThat(programRepository.findByExternalProgramId(90L).orElseThrow().isActive()).isTrue();
         assertThat(staffProfileRepository.findByDuEmployeeId(1005L).orElseThrow().getRole())
                 .isEqualTo(StaffRole.TEACHER);
         assertThat(courseRepository.findById("du-subject-503").orElseThrow().isActive()).isTrue();
-        assertThat(directoryService.getSchools()).noneMatch(item -> item.id().equals("8"));
+        assertThat(directoryService.getSchools()).anyMatch(item -> item.id().equals("8"));
         assertThat(directoryService.getPrograms(null, null, null))
-                .noneMatch(item -> item.id().equals("du-program-80"));
+                .anyMatch(item -> item.id().equals("du-program-80"));
         assertThat(directoryService.getStaff(null, null))
-                .noneMatch(item -> item.id().equals("du-employee-1003"));
+                .anyMatch(item -> item.id().equals("du-employee-1003"));
         assertThat(cachedEmployeeController.getCachedEmployees(null, null, 0, 50).get("totalElements"))
-                .isEqualTo(4);
+                .isEqualTo(5);
     }
 
     @Test
@@ -291,6 +311,42 @@ class DigitalUniversityDirectorySyncTests {
                     assertThat(assignment.getStatusName()).isEqualTo("Working");
                     assertThat(assignment.isActiveSchoolAssignment()).isTrue();
                 });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"en, Lecturer", "ru, Старший преподаватель", "kk, Аға оқытушы"})
+    void recognizesTeacherWithoutDisciplinesUsingShortLocalizedPosition(String language, String title) {
+        bridgeClient.schools = List.of(bridgeClient.school(7, 1001, "director@astanait.edu.kz"));
+        var job = (com.fasterxml.jackson.databind.node.ObjectNode)
+                bridgeClient.jobInfoAssignment(7, 2, "Staff", 1, "Working");
+        job.putObject("position").put("nameEn", "Staff").put(language, title);
+        bridgeClient.employees = List.of(bridgeClient.employeeWithJobInfo(
+                1002, 5002, "new.teacher@astanait.edu.kz", job));
+
+        cacheService.refreshReferenceData("du-token", Instant.now());
+
+        var teacher = staffProfileRepository.findByDuEmployeeId(1002L).orElseThrow();
+        assertThat(teacher.getRole()).isEqualTo(StaffRole.TEACHER);
+        assertThat(teacher.isActive()).isTrue();
+        assertThat(teacher.getSchoolId()).isEqualTo("7");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"en, Dismissed", "ru, Уволен", "kk, Жұмыстан босатылған"})
+    void excludesDismissedTeacherUsingShortLocalizedStatus(String language, String status) {
+        bridgeClient.schools = List.of(bridgeClient.school(7, 1001, "director@astanait.edu.kz"));
+        var job = (com.fasterxml.jackson.databind.node.ObjectNode)
+                bridgeClient.jobInfoAssignment(7, 2, "Lecturer", 1, "Working");
+        job.putObject("status").put(language, status);
+        bridgeClient.employees = List.of(bridgeClient.employeeWithJobInfo(
+                1002, 5002, "former.teacher@astanait.edu.kz", job));
+        bridgeClient.disciplines = List.of(bridgeClient.discipline(22, 7, 1002, "Algorithms"));
+
+        cacheService.refreshReferenceData("du-token", Instant.now());
+
+        var teacher = staffProfileRepository.findByDuEmployeeId(1002L).orElseThrow();
+        assertThat(teacher.getRole()).isEqualTo(StaffRole.EMPLOYEE);
+        assertThat(teacher.isActive()).isFalse();
     }
 
     @Test

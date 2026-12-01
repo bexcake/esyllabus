@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import kz.iqadam.esyllabus.integration.digital.persistence.DigitalUniversityCacheEntryEntity;
 import kz.iqadam.esyllabus.integration.digital.persistence.DigitalUniversityCacheEntryRepository;
@@ -72,7 +73,7 @@ public class DigitalUniversityDirectoryCacheService {
         this.transactionTemplate = transactionTemplate;
     }
 
-    @Scheduled(cron = "${digital-university.cache.refresh-cron:0 0 3 * * *}")
+    @Scheduled(cron = "${digital-university.cache.refresh-cron:0 0 * * * *}")
     public void refreshFromLatestUserTokenIfConfigured() {
         requestRefreshWhenTokenAvailable("scheduled");
     }
@@ -92,7 +93,7 @@ public class DigitalUniversityDirectoryCacheService {
                 refreshPending = true;
                 return;
             }
-            var token = userTokenRegistry.currentToken();
+            var token = syncToken();
             if (token.isEmpty()) {
                 refreshPending = true;
                 if (!"user-token".equals(trigger)) {
@@ -151,7 +152,7 @@ public class DigitalUniversityDirectoryCacheService {
         } else if (current && marker.getExpiresAt().isAfter(now)) {
             state = "READY";
         } else {
-            state = userTokenRegistry.currentToken().isEmpty() ? "WAITING_FOR_TOKEN" : "STALE";
+            state = syncToken().isEmpty() ? "WAITING_FOR_TOKEN" : "STALE";
         }
         return new SyncStatus(state, properties.baseUrl().toString(), datasetVersion(),
                 current ? marker.getRefreshedAt() : null, current ? marker.getExpiresAt() : null,
@@ -164,6 +165,12 @@ public class DigitalUniversityDirectoryCacheService {
     public record SyncStatus(String state, String sourceUrl, String datasetVersion,
                              Instant refreshedAt, Instant expiresAt,
                              int schools, int programs, int employees, int disciplines) {
+    }
+
+    private Optional<String> syncToken() {
+        // A dedicated Bridge credential allows scheduled refreshes without an active user session.
+        var configured = properties.cache() == null ? null : normalized(properties.cache().syncBearerToken());
+        return configured == null ? userTokenRegistry.currentToken() : Optional.of(configured);
     }
 
     private JsonNode markerPayload(DigitalUniversityCacheEntryEntity marker) {
@@ -268,11 +275,7 @@ public class DigitalUniversityDirectoryCacheService {
             );
         }
 
-        reconcileMissingSchools(seenSchoolIds, now);
-        reconcileMissingPrograms(seenProgramIds, now);
-        reconcileMissingEmployees(seenEmployeeIds, now);
-        reconcileMissingCourses(seenCourseIds, now);
-
+        // A Bridge snapshot can omit past courses or staff. Keep local records and authored syllabi.
         markReferenceDataSynced(now, expiresAt, seenSchoolIds.size(), seenProgramIds.size(),
                 seenEmployeeIds.size(), seenCourseIds.size());
         log.info(
@@ -465,41 +468,6 @@ public class DigitalUniversityDirectoryCacheService {
         return Set.copyOf(result);
     }
 
-    private void reconcileMissingSchools(Set<String> seenSchoolIds, Instant now) {
-        for (var school : userProvisioningService.getDigitalUniversitySchools()) {
-            if (!seenSchoolIds.contains(school.getId()) && school.getDuDeletedAt() == null) {
-                school.setDuDeletedAt(now);
-            }
-        }
-    }
-
-    private void reconcileMissingPrograms(Set<Long> seenProgramIds, Instant now) {
-        for (var program : programRepository.findAll()) {
-            if (!seenProgramIds.contains(program.getExternalProgramId()) && program.getDeletedAt() == null) {
-                program.setActive(false);
-                program.setDeletedAt(now);
-            }
-        }
-    }
-
-    private void reconcileMissingEmployees(Set<Long> seenEmployeeIds, Instant now) {
-        for (var employee : userProvisioningService.getDigitalUniversityEmployees()) {
-            if (!seenEmployeeIds.contains(employee.getDuEmployeeId()) && employee.getDuDeletedAt() == null) {
-                userProvisioningService.markEmployeeDeleted(employee, now);
-            }
-        }
-    }
-
-    private void reconcileMissingCourses(Set<String> seenCourseIds, Instant now) {
-        for (var course : courseRepository.findAll()) {
-            if (course.getDuSyncedAt() != null
-                    && !seenCourseIds.contains(course.getId())
-                    && course.getDuDeletedAt() == null) {
-                course.setDuDeletedAt(now);
-            }
-        }
-    }
-
     @FunctionalInterface
     private interface PagedFetch {
         JsonNode fetch(int page, int size);
@@ -575,7 +543,7 @@ public class DigitalUniversityDirectoryCacheService {
 
     private Duration refreshInterval() {
         var value = properties.cache() == null ? null : properties.cache().refreshInterval();
-        return value == null ? Duration.ofHours(24) : value;
+        return value == null ? Duration.ofDays(7) : value;
     }
 
     private Duration failureCooldown() {

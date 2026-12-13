@@ -23,7 +23,7 @@ done < <(find "$app_dir/src/main" -type f \( -name '*.java' -o -name '*.properti
 verification_dir="/home/gitlab-runner/esyllabus-ops/verification-${CI_JOB_ID}"
 mkdir -p -- "$verification_dir"
 docker exec -i esyllabus-postgres sh -c 'exec psql -X -At -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$verification_dir/counts-before.json" <<'SQL'
-SELECT json_build_object('syllabi', (SELECT count(*) FROM syllabi), 'library_requests', (SELECT count(*) FROM library_requests));
+SELECT json_build_object('courses', (SELECT count(*) FROM courses), 'syllabi', (SELECT count(*) FROM syllabi), 'library_requests', (SELECT count(*) FROM library_requests));
 SQL
 docker inspect -f '{{.Id}}|{{.State.StartedAt}}' esyllabus-postgres > "$verification_dir/postgres-before.txt"
 

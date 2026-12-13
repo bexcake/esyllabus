@@ -262,6 +262,47 @@ class DigitalUniversityDirectorySyncTests {
     }
 
     @Test
+    void importsAllRecordsWhenBridgeAliasesPageZeroToPageOne() {
+        bridgeClient.oneBasedPages = true;
+        bridgeClient.employees = IntStream.range(1001, 1006)
+                .mapToObj(id -> bridgeClient.employee(id, id + 4000, "teacher" + id + "@example.test", 7, "Lecturer"))
+                .toList();
+        bridgeClient.disciplines = IntStream.range(501, 506)
+                .mapToObj(id -> bridgeClient.discipline(id, 7, id + 500, "Discipline " + id))
+                .toList();
+        var now = Instant.parse("2026-12-14T02:00:00Z");
+
+        cacheService.refreshReferenceData("du-token", now);
+
+        assertThat(staffProfileRepository.findAll()).extracting(profile -> profile.getDuEmployeeId())
+                .containsExactlyInAnyOrder(1001L, 1002L, 1003L, 1004L, 1005L);
+        assertThat(courseRepository.findAll()).extracting(course -> course.getId())
+                .containsExactlyInAnyOrder("du-subject-501", "du-subject-502", "du-subject-503", "du-subject-504", "du-subject-505");
+        var marker = cacheEntryRepository.findById("reference-data-v3").orElseThrow();
+        assertThat(marker.getRefreshedAt()).isEqualTo(now);
+        assertThat(marker.getExpiresAt()).isEqualTo(now.plus(java.time.Duration.ofDays(7)));
+    }
+
+    @Test
+    void rejectsAnEndpointThatKeepsReturningItsFirstPage() {
+        bridgeClient.disciplines = List.of(bridgeClient.discipline(500, 7, 1001, "Existing course"));
+        var firstSync = Instant.parse("2026-12-13T02:00:00Z");
+        cacheService.refreshReferenceData("du-token", firstSync);
+        bridgeClient.disciplines = List.of(bridgeClient.discipline(501, 7, 1001, "Uncommitted course"));
+        bridgeClient.employees = IntStream.range(1001, 1006)
+                .mapToObj(id -> bridgeClient.employee(id, id + 4000, "teacher" + id + "@example.test", 7, "Lecturer"))
+                .toList();
+        bridgeClient.employeeResponseOverride = bridgeClient.employeePage(0, 2);
+
+        assertThatThrownBy(() -> cacheService.refreshReferenceData("du-token", firstSync.plusSeconds(60)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("repeated a directory page");
+        assertThat(courseRepository.findAll()).extracting(course -> course.getId()).containsExactly("du-subject-500");
+        assertThat(staffProfileRepository.findAll()).isEmpty();
+        assertThat(cacheEntryRepository.findById("reference-data-v3").orElseThrow().getRefreshedAt()).isEqualTo(firstSync);
+    }
+
+    @Test
     void persistsLongDigitalUniversityCourseMetadata() {
         var degreeLevel = "Bachelor of Engineering and Technology academic qualification";
         var academicYear = "2026-2027 extended academic year description";
@@ -599,6 +640,7 @@ class DigitalUniversityDirectorySyncTests {
         private Integer reportedEmployeeTotal;
         private JsonNode employeeResponseOverride;
         private boolean omitEmployeeTotals;
+        private boolean oneBasedPages;
 
         void reset() {
             schools = List.of();
@@ -608,6 +650,7 @@ class DigitalUniversityDirectorySyncTests {
             reportedEmployeeTotal = null;
             employeeResponseOverride = null;
             omitEmployeeTotals = false;
+            oneBasedPages = false;
         }
 
         @Override
@@ -927,11 +970,11 @@ class DigitalUniversityDirectorySyncTests {
             var response = json.objectNode();
             var normalizedSize = Math.max(1, size);
             var total = reportedEmployeeTotal == null ? employees.size() : reportedEmployeeTotal;
-            var from = Math.min(Math.max(0, page) * normalizedSize, employees.size());
+            var from = Math.min(Math.max(0, oneBasedPages ? page - 1 : page) * normalizedSize, employees.size());
             var to = Math.min(from + normalizedSize, employees.size());
-            response.put("page", page);
+            response.put("page", oneBasedPages ? Math.max(1, page) : page);
             response.put("pageSize", normalizedSize);
-            response.put("number", page);
+            response.put("number", oneBasedPages ? Math.max(1, page) : page);
             response.put("totalElements", total);
             response.put("totalPages", (int) Math.ceil(total / (double) normalizedSize));
             if (omitEmployeeTotals) {
@@ -946,9 +989,9 @@ class DigitalUniversityDirectorySyncTests {
         private JsonNode disciplinePage(int page, int size) {
             var response = json.objectNode();
             var normalizedSize = Math.max(1, size);
-            var from = Math.min(Math.max(0, page) * normalizedSize, disciplines.size());
+            var from = Math.min(Math.max(0, oneBasedPages ? page - 1 : page) * normalizedSize, disciplines.size());
             var to = Math.min(from + normalizedSize, disciplines.size());
-            response.put("page", page);
+            response.put("page", oneBasedPages ? Math.max(1, page) : page);
             response.put("pageSize", normalizedSize);
             response.put("totalElements", disciplines.size());
             response.put("totalPages", (int) Math.ceil(disciplines.size() / (double) normalizedSize));

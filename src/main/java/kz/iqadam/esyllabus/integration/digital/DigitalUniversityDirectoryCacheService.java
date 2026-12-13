@@ -227,10 +227,10 @@ public class DigitalUniversityDirectoryCacheService {
 
         var schools = items(digitalUniversityBridgeClient.getSchools(null, bearerToken));
         var programs = items(digitalUniversityBridgeClient.getEducationPrograms(null, bearerToken));
-        var teacherDisciplines = collectPaged(
+        var teacherDisciplines = collectPaged("teacher_disciplines",
                 (page, size) -> digitalUniversityBridgeClient.getTeacherDisciplines(
                         null, null, null, null, page, size, bearerToken), pageSize, maxPages);
-        var employees = collectPaged(
+        var employees = collectPaged("employees",
                 (page, size) -> digitalUniversityBridgeClient.getEmployees(null, page, size, bearerToken),
                 pageSize, maxPages);
         if (schools.isEmpty() && programs.isEmpty() && teacherDisciplines.isEmpty() && employees.isEmpty()) {
@@ -378,7 +378,7 @@ public class DigitalUniversityDirectoryCacheService {
         return courseId;
     }
 
-    private List<JsonNode> collectPaged(PagedFetch fetchPage, int pageSize, int maxPages) {
+    private List<JsonNode> collectPaged(String directory, PagedFetch fetchPage, int pageSize, int maxPages) {
         var result = new ArrayList<JsonNode>();
         var firstResponse = fetchPage.fetch(0, pageSize);
         var firstItems = items(firstResponse);
@@ -404,11 +404,22 @@ public class DigitalUniversityDirectoryCacheService {
 
         var seenPages = new LinkedHashSet<List<JsonNode>>();
         seenPages.add(firstItems);
+        int pageOffset = 0;
         for (var page = 1; page < maxPages; page++) {
-            var response = fetchPage.fetch(page, pageSize);
+            var response = fetchPage.fetch(page + pageOffset, pageSize);
             var pageItems = items(response);
+            // Some Bridge endpoints treat both 0 and 1 as the first page. Only probe
+            // that boundary when the advertised total lets us verify the full snapshot.
+            if (page == 1 && totalItems != null && !pageItems.isEmpty() && pageItems.equals(firstItems)
+                    && Objects.equals(totalItems, totalItems(response))
+                    && Objects.equals(firstTotalPages, totalPages(response, pageSize))) {
+                pageOffset = 1;
+                response = fetchPage.fetch(page + pageOffset, pageSize);
+                pageItems = items(response);
+            }
             if (!pageItems.isEmpty() && !seenPages.add(pageItems)) {
-                throw new IllegalStateException("Digital University repeated a directory page");
+                throw new IllegalStateException("Digital University repeated a directory page: directory="
+                        + directory + ", requestedPage=" + (page + pageOffset));
             }
             if (totalItems != null && !Objects.equals(totalItems, totalItems(response))) {
                 throw new IllegalStateException("Digital University snapshot totals changed during pagination");
@@ -420,7 +431,11 @@ public class DigitalUniversityDirectoryCacheService {
                 throw new IllegalStateException("Digital University page count changed during pagination");
             }
             if (totalPages != null && page + 1 >= totalPages) {
-                return requireCompleteSnapshot(result, totalItems);
+                var snapshot = requireCompleteSnapshot(result, totalItems);
+                if (pageOffset == 1) {
+                    log.info("digital_university_sync_one_based_pages directory={} receivedRows={}", directory, snapshot.size());
+                }
+                return snapshot;
             }
             if (totalPages == null && pageItems.size() < pageSize) {
                 return requireCompleteSnapshot(result, totalItems);

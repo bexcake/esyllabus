@@ -19,6 +19,7 @@ public record AuthenticatedUser(
         String status,
         Instant duSyncedAt,
         JsonNode duProfile,
-        List<StaffAssignmentResponse> schoolAssignments
+        List<StaffAssignmentResponse> schoolAssignments,
+        boolean courseCatalogReadOnly
 ) {
 }

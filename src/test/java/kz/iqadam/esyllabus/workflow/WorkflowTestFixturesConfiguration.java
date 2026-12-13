@@ -220,6 +220,9 @@ class WorkflowTestFixturesConfiguration {
         entity.setPositionTitle(seed.getPositionTitle());
         entity.setSchoolId(seed.getSchoolId());
         entity.setRole(seed.getRole());
+        if ("director".equals(seed.getUsername())) {
+            entity.setDuRawJson("{\"lastName\":\"Utegenova\",\"firstName\":\"Dana\"}");
+        }
         repository.save(entity);
     }
 

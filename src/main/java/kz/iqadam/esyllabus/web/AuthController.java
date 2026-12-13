@@ -47,7 +47,8 @@ public class AuthController {
                 null,
                 null,
                 null,
-                List.of()
+                List.of(),
+                false
         );
     }
 

@@ -8,4 +8,6 @@ public interface StaffAssignmentRepository extends JpaRepository<StaffAssignment
     List<StaffAssignmentEntity> findByStaffProfileIdOrderBySchoolIdAscPositionTitleAsc(String staffProfileId);
 
     List<StaffAssignmentEntity> findByDuEmployeeId(Long duEmployeeId);
+
+    boolean existsByStaffProfileIdAndEmploymentActiveTrueAndDeletedAtIsNull(String staffProfileId);
 }

@@ -14,6 +14,8 @@ import org.springframework.security.web.header.writers.StaticHeadersWriter;
 @Configuration
 public class SecurityConfig {
 
+    static final String COURSE_CATALOG_READ = "COURSE_CATALOG_READ";
+
     @Bean
     SecurityFilterChain securityFilterChain(
             HttpSecurity http,
@@ -38,6 +40,8 @@ public class SecurityConfig {
                                 "/api/directory/sync-status",
                                 "/api/auth/access-denied"
                         ).authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/courses", "/api/directory/degree-levels", "/api/directory/languages")
+                        .hasAnyAuthority("ROLE_TEACHER", "ROLE_DIRECTOR", "ROLE_LIBRARIAN", COURSE_CATALOG_READ)
                         .requestMatchers(HttpMethod.POST, "/api/syllabi", "/api/syllabi/")
                         .hasAnyRole("TEACHER", "DIRECTOR")
                         .requestMatchers("/api/**").hasAnyRole("TEACHER", "DIRECTOR", "LIBRARIAN")

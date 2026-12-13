@@ -410,13 +410,14 @@ public class SyllabusService {
             String status,
             String schoolId
     ) {
-        var latestByCourseId = syllabusRepository.findByOwnerEmailAndCourseIdNotNullOrderByUpdatedAtDesc(user.email()).stream()
+        var latestByCourseId = user.hasAnyRole("TEACHER", "DIRECTOR", "LIBRARIAN")
+                ? syllabusRepository.findByOwnerEmailAndCourseIdNotNullOrderByUpdatedAtDesc(user.email()).stream()
                 .filter(item -> normalized(item.getCourseId()) != null)
                 .collect(Collectors.toMap(
                         SyllabusEntity::getCourseId,
                         item -> item,
                         (existing, ignored) -> existing
-                ));
+                )) : Map.<String, SyllabusEntity>of();
 
         return courseRepository.findAll().stream()
                 .filter(CourseEntity::isActive)

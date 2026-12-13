@@ -3,9 +3,13 @@ package kz.iqadam.esyllabus.integration.digital;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.stream.IntStream;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import kz.iqadam.esyllabus.directory.model.StaffRole;
 import kz.iqadam.esyllabus.directory.persistence.SchoolRepository;
 import kz.iqadam.esyllabus.directory.persistence.StaffAssignmentRepository;
@@ -24,13 +28,23 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.http.HttpHeaders;
+import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:du-directory-sync;MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
         "digital-university.enabled=true",
+        "digital-university.jwt.enabled=true",
+        "digital-university.jwt.secret=dGVzdC1kdS1zZWNyZXQ=",
         "digital-university.cache.enabled=true",
         "digital-university.cache.page-size=2",
         "digital-university.cache.max-pages=10"
@@ -73,6 +87,9 @@ class DigitalUniversityDirectorySyncTests {
     @Autowired
     private kz.iqadam.esyllabus.syllabus.persistence.SyllabusRepository syllabusRepository;
 
+    @Autowired
+    private WebApplicationContext applicationContext;
+
     @BeforeEach
     void cleanDatabase() {
         syllabusRepository.deleteAll();
@@ -83,6 +100,59 @@ class DigitalUniversityDirectorySyncTests {
         staffProfileRepository.deleteAll();
         schoolRepository.deleteAll();
         bridgeClient.reset();
+    }
+
+    @Test
+    void verifiedDepartmentEmployeeCanReadCatalogWithoutTeachingRights() throws Exception {
+        bridgeClient.employees = List.of(
+                bridgeClient.employeeWithJobInfo(1001, 5001, "office@example.test",
+                        bridgeClient.jobInfoAssignment(7, 1, "Student Services", 1, "Working")),
+                bridgeClient.employeeWithJobInfo(1002, 5002, "former@example.test",
+                        bridgeClient.jobInfoAssignment(7, 1, "Student Services", 3, "Dismissed")));
+        bridgeClient.disciplines = List.of(bridgeClient.discipline(501, 7, 9001, "Algorithms"));
+        cacheService.refreshReferenceData("du-token", Instant.now());
+        var http = MockMvcBuilders.webAppContextSetup(applicationContext)
+                .apply(SecurityMockMvcConfigurers.springSecurity()).build();
+        var staff = "Bearer " + directoryToken(5001);
+
+        http.perform(get("/api/me").header(HttpHeaders.AUTHORIZATION, staff))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.courseCatalogReadOnly").value(true))
+                .andExpect(jsonPath("$.roles[0]").value("EMPLOYEE"));
+        http.perform(get("/api/courses").header(HttpHeaders.AUTHORIZATION, staff))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value("du-subject-501"));
+        http.perform(get("/api/directory/languages").header(HttpHeaders.AUTHORIZATION, staff))
+                .andExpect(status().isOk());
+        http.perform(post("/api/syllabi").header(HttpHeaders.AUTHORIZATION, staff))
+                .andExpect(status().isForbidden());
+        http.perform(get("/api/directory/staff").header(HttpHeaders.AUTHORIZATION, staff))
+                .andExpect(status().isForbidden());
+        for (int userId : new int[]{5002, 9999}) {
+            http.perform(get("/api/courses").header(HttpHeaders.AUTHORIZATION, "Bearer " + directoryToken(userId)))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
+    void formatsTheVerifiedDeansSurnameAndTwoInitialsWithoutChangingAnUnmatchedHistoricalName() {
+        var employee = (com.fasterxml.jackson.databind.node.ObjectNode)
+                bridgeClient.employee(1001, 5001, "dean@example.test", 7, "Manager");
+        employee.put("lastName", "Садыкова").put("firstName", "Айгүл").put("patronymic", "Маратовна");
+        bridgeClient.employees = List.of(employee);
+        cacheService.refreshReferenceData("du-token", Instant.now());
+
+        assertThat(directoryService.getStaffSignatureName("dean@example.test", null)).isEqualTo("Садыкова А. М.");
+        assertThat(directoryService.getStaffSignatureName("dean@example.test", "Предыдущий подписант"))
+                .isEqualTo("Предыдущий подписант");
+    }
+
+    private String directoryToken(int userId) throws Exception {
+        var encoder = Base64.getUrlEncoder().withoutPadding();
+        var header = encoder.encodeToString("{\"alg\":\"HS256\"}".getBytes(StandardCharsets.UTF_8));
+        var payload = encoder.encodeToString(("{\"sub\":" + userId + "}").getBytes(StandardCharsets.UTF_8));
+        var input = header + "." + payload;
+        var mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec("test-du-secret".getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        return input + "." + encoder.encodeToString(mac.doFinal(input.getBytes(StandardCharsets.UTF_8)));
     }
 
     @Test

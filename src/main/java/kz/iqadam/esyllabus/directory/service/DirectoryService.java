@@ -1,5 +1,7 @@
 package kz.iqadam.esyllabus.directory.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -69,6 +71,7 @@ public class DirectoryService {
     private final DigitalUniversityProgramRepository digitalUniversityProgramRepository;
     private final CourseRepository courseRepository;
     private final SyllabusRepository syllabusRepository;
+    private final ObjectMapper objectMapper;
 
     public DirectoryService(
             SchoolRepository schoolRepository,
@@ -76,7 +79,8 @@ public class DirectoryService {
             StaffAssignmentRepository staffAssignmentRepository,
             DigitalUniversityProgramRepository digitalUniversityProgramRepository,
             CourseRepository courseRepository,
-            SyllabusRepository syllabusRepository
+            SyllabusRepository syllabusRepository,
+            ObjectMapper objectMapper
     ) {
         this.schoolRepository = schoolRepository;
         this.staffProfileRepository = staffProfileRepository;
@@ -84,6 +88,7 @@ public class DirectoryService {
         this.digitalUniversityProgramRepository = digitalUniversityProgramRepository;
         this.courseRepository = courseRepository;
         this.syllabusRepository = syllabusRepository;
+        this.objectMapper = objectMapper;
     }
 
     public List<SchoolResponse> getSchools() {
@@ -216,6 +221,39 @@ public class DirectoryService {
                 assignmentsByProfile.getOrDefault(staff.getId(), List.of()),
                 staff.getSchoolId()
         );
+    }
+
+    public String getStaffSignatureName(String username, String recordedName) {
+        var profile = staffProfileRepository.findByUsername(username)
+                .or(() -> staffProfileRepository.findByEmailIgnoreCase(username)).orElse(null);
+        if (profile == null) {
+            return defaulted(recordedName, username);
+        }
+        var displayName = defaulted(recordedName, profile.getFullName());
+        // A saved approval name may refer to a historical signatory. Keep it if it cannot be matched.
+        if (profile.getDuRawJson() == null || !Objects.equals(normalized(displayName), normalized(profile.getFullName()))) {
+            return displayName;
+        }
+        try {
+            var person = objectMapper.readTree(profile.getDuRawJson());
+            var surname = normalized(person.path("lastName").asText(null));
+            var firstInitial = initial(person.path("firstName").asText(null));
+            if (surname == null || firstInitial == null) {
+                return displayName;
+            }
+            var middleInitial = initial(person.path("patronymic").asText(null));
+            return surname + " " + firstInitial + (middleInitial == null ? "" : " " + middleInitial);
+        } catch (JsonProcessingException exception) {
+            return displayName;
+        }
+    }
+
+    private String initial(String value) {
+        var name = normalized(value);
+        if (name == null || !Character.isLetter(name.codePointAt(0))) {
+            return null;
+        }
+        return Character.toString(Character.toUpperCase(name.codePointAt(0))) + ".";
     }
 
     public List<StaffPickerOptionResponse> getStaffPicker(String schoolId, String role, String search) {

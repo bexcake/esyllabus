@@ -5,6 +5,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.util.ArrayList;
 import kz.iqadam.esyllabus.config.HttpRequestLoggingFilter;
 import kz.iqadam.esyllabus.integration.digital.DigitalUniversityDirectoryCacheService;
 import kz.iqadam.esyllabus.integration.digital.DigitalUniversityUserTokenRegistry;
@@ -59,7 +60,10 @@ public class DigitalUniversityBearerAuthenticationFilter extends OncePerRequestF
             var authorities = user.roles().stream()
                     .map(RoleNormalizer::toAuthority)
                     .map(SimpleGrantedAuthority::new)
-                    .toList();
+                    .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+            if (user.courseCatalogReadOnly()) {
+                authorities.add(new SimpleGrantedAuthority(SecurityConfig.COURSE_CATALOG_READ));
+            }
             var authentication = new UsernamePasswordAuthenticationToken(user.email(), token, authorities);
             authentication.setDetails(user);
             SecurityContextHolder.getContext().setAuthentication(authentication);

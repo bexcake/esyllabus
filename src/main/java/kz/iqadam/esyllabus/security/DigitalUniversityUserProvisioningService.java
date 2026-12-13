@@ -85,15 +85,22 @@ public class DigitalUniversityUserProvisioningService {
                     null,
                     null,
                     objectMapper.createObjectNode(),
-                    List.of()
+                    List.of(),
+                    false
             );
         }
 
         var existing = findExistingProfile(claims);
         if (existing.isPresent()) {
             var profile = existing.get();
-            var raw = profile.getDuRawJson() == null ? objectMapper.createObjectNode() : readRawJson(profile.getDuRawJson());
-            return toAuthenticatedUser(profile, raw);
+            var courseCatalogReadOnly = profile.getRole() == StaffRole.EMPLOYEE
+                    && profile.getDuDeletedAt() == null && profile.getDuEmployeeId() != null
+                    && claims.userId() != null && claims.userId().equals(profile.getDuUserId())
+                    && staffAssignmentRepository.existsByStaffProfileIdAndEmploymentActiveTrueAndDeletedAtIsNull(profile.getId());
+            if (profile.isActive() || courseCatalogReadOnly) {
+                var raw = profile.getDuRawJson() == null ? objectMapper.createObjectNode() : readRawJson(profile.getDuRawJson());
+                return toAuthenticatedUser(profile, raw, courseCatalogReadOnly);
+            }
         }
 
         return fallbackAuthenticatedUser(claims);
@@ -101,8 +108,7 @@ public class DigitalUniversityUserProvisioningService {
 
     private Optional<StaffProfileEntity> findExistingProfile(DigitalUniversityJwtClaims claims) {
         return staffProfileRepository.findByDuUserId(claims.userId())
-                .or(() -> staffProfileRepository.findByEmailIgnoreCase(claims.principal()))
-                .filter(StaffProfileEntity::isActive);
+                .or(() -> staffProfileRepository.findByEmailIgnoreCase(claims.principal()));
     }
 
     private AuthenticatedUser fallbackAuthenticatedUser(DigitalUniversityJwtClaims claims) {
@@ -119,7 +125,8 @@ public class DigitalUniversityUserProvisioningService {
                 null,
                 null,
                 objectMapper.createObjectNode(),
-                List.of()
+                List.of(),
+                false
         );
     }
 
@@ -206,7 +213,7 @@ public class DigitalUniversityUserProvisioningService {
         return saved;
     }
 
-    public AuthenticatedUser toAuthenticatedUser(StaffProfileEntity profile, JsonNode employee) {
+    private AuthenticatedUser toAuthenticatedUser(StaffProfileEntity profile, JsonNode employee, boolean courseCatalogReadOnly) {
         var schoolId = normalized(profile.getSchoolId());
         var schoolName = schoolId == null
                 ? null
@@ -225,7 +232,8 @@ public class DigitalUniversityUserProvisioningService {
                         .orElseGet(() -> namedRef(employee.path("status"))),
                 profile.getDuSyncedAt(),
                 employee,
-                getSchoolAssignmentResponses(profile.getId())
+                getSchoolAssignmentResponses(profile.getId()),
+                courseCatalogReadOnly
         );
     }
 

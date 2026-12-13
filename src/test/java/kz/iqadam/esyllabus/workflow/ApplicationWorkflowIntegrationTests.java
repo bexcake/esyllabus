@@ -580,7 +580,7 @@ class ApplicationWorkflowIntegrationTests {
             assertThat(pdfText)
                     .contains("Approved")
                     .contains("Approved electronically")
-                    .contains("Dean of School: Dana Utegenova")
+                    .contains("Dean of School: Utegenova D.")
                     .contains("Public Policy Analysis and Design")
                     .contains("PPA 302")
                     .contains("Aigerim Sadykova")
@@ -607,7 +607,7 @@ class ApplicationWorkflowIntegrationTests {
             assertThat(pdfText)
                     .contains("Утверждено")
                     .contains("Утверждено электронной подписью")
-                    .contains("Декан школы: Dana Utegenova")
+                    .contains("Декан школы: Utegenova D.")
                     .contains("1. Общая информация")
                     .contains("Название дисциплины")
                     .contains("Анализ и проектирование государственной политики")
@@ -635,7 +635,7 @@ class ApplicationWorkflowIntegrationTests {
             assertThat(pdfText)
                     .contains("Бекітілді")
                     .contains("Электрондық түрде бекітілді")
-                    .contains("Мектеп деканы: Dana Utegenova")
+                    .contains("Мектеп деканы: Utegenova D.")
                     .contains("1. Жалпы ақпарат")
                     .contains("Пән атауы")
                     .contains("Мемлекеттік саясатты талдау және жобалау")
@@ -737,7 +737,7 @@ class ApplicationWorkflowIntegrationTests {
                     .contains("Course Policies")
                     .contains("Course Schedule")
                     .contains("For approval")
-                    .contains("Dean of School: Dana Utegenova");
+                    .contains("Dean of School: Utegenova D.");
         }
     }
 

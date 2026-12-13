@@ -763,19 +763,8 @@ public class SyllabusPdfExportService {
                 text(content, "directorName", ""),
                 text(content, "approvedBy", "")
         );
-        if (normalized(nameFromContent) != null) {
-            return nameFromContent;
-        }
-
         var username = normalized(syllabus.directorUsername());
-        if (username == null || directoryService == null) {
-            return username;
-        }
-        try {
-            return firstNonBlank(directoryService.getStaffByUsername(username).fullName(), username);
-        } catch (ResponseStatusException exception) {
-            return username;
-        }
+        return username == null ? nameFromContent : directoryService.getStaffSignatureName(username, nameFromContent);
     }
 
     private String approvalRole(String directorName, ExportLanguage language) {

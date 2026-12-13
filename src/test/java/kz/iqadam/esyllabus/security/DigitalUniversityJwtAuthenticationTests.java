@@ -106,6 +106,25 @@ class DigitalUniversityJwtAuthenticationTests {
     }
 
     @Test
+    void acceptsBridgeJwtWithTextSubjectAndServiceClaims() throws Exception {
+        var token = token(Map.of("alg", "HS256", "kid", "sample-client"), Map.of(
+                "sub", "9021",
+                "aud", "sample-client",
+                "fio", "staff@example.test",
+                "role", "ROLE_TUTOR",
+                "clientId", 42,
+                "scope", List.of("employees:read", "disciplines:read"),
+                "iss", "aitu-bridge",
+                "iat", Instant.now().getEpochSecond(),
+                "exp", Instant.now().plusSeconds(300).getEpochSecond()
+        ));
+
+        mockMvc.perform(get("/api/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userId").value(9021));
+    }
+
+    @Test
     void missingBearerReturnsJsonRatherThanALoginRedirect() throws Exception {
         mockMvc.perform(get("/api/me"))
                 .andExpect(status().isUnauthorized())
@@ -271,7 +290,10 @@ class DigitalUniversityJwtAuthenticationTests {
     }
 
     private String token(Map<String, Object> claims) throws Exception {
-        var header = Map.of("alg", "HS256", "typ", "JWT");
+        return token(Map.of("alg", "HS256", "typ", "JWT"), claims);
+    }
+
+    private String token(Map<String, String> header, Map<String, Object> claims) throws Exception {
         var signingInput = base64Url(objectMapper.writeValueAsBytes(header))
                 + "." + base64Url(objectMapper.writeValueAsBytes(claims));
         return signingInput + "." + signature(signingInput);

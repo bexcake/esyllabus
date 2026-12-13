@@ -108,6 +108,7 @@ public class SyllabusPdfExportService {
                         .title h1 { margin: 0; font-size: 14.5pt; }
                         .title h2 { margin: 2px 0 0; font-size: 13pt; }
                         table { border-collapse: collapse; width: 100%; }
+                        th, td { word-wrap: break-word; }
                         thead { display: table-header-group; }
                         tfoot { display: table-footer-group; }
                         tr { page-break-inside: avoid; }
@@ -118,6 +119,7 @@ public class SyllabusPdfExportService {
                             margin-bottom: 10px;
                         }
                         .schedule-table { page-break-before: always; }
+                        .schedule-table th { font-size: 9.4pt; }
                         .abbreviations-table,
                         .section-collection { page-break-inside: avoid; }
                         .syllabus-table th,
@@ -135,7 +137,7 @@ public class SyllabusPdfExportService {
                         .label { width: 25%; }
                         .value { width: 75%; }
                         .numbered-label { width: 25%; }
-                        .nested { font-size: 9.4pt; margin: 3px 0; }
+                        .nested { table-layout: fixed; font-size: 9.4pt; margin: 3px 0; }
                         .nested th, .nested td { border: 0.7px solid #111; padding: 3px 4px; text-align: left; vertical-align: top; }
                         .nested th { font-weight: bold; text-align: center; }
                         .center { text-align: center; }
@@ -343,6 +345,7 @@ public class SyllabusPdfExportService {
         }
         html.append("""
                 <table class="syllabus-table abbreviations-table">
+                    <colgroup><col style="width: 8%" /><col style="width: 25%" /><col style="width: 67%" /></colgroup>
                     <thead>
                         <tr><th colspan="3" class="section-title">__SECTION__</th></tr>
                         <tr><th class="center">#</th><th>__ABBREVIATION__</th><th>__MEANING__</th></tr>
@@ -373,6 +376,14 @@ public class SyllabusPdfExportService {
 
         html.append("""
                 <table class="syllabus-table schedule-table">
+                    <colgroup>
+                        <col style="width: 9%" />
+                        <col style="width: 16%" />
+                        <col style="width: 16%" />
+                        <col style="width: 19%" />
+                        <col style="width: 22%" />
+                        <col style="width: 18%" />
+                    </colgroup>
                     <thead>
                         <tr><th colspan="6" class="section-title">__SECTION__</th></tr>
                         <tr>
@@ -504,6 +515,7 @@ public class SyllabusPdfExportService {
 
         var html = new StringBuilder("""
                 <table class="nested">
+                    <colgroup><col style="width: 8%" /><col style="width: 32%" /><col style="width: 14%" /><col style="width: 46%" /></colgroup>
                     <tr><th>#</th><th>__ASSESSMENT__</th><th>__WEIGHT__</th><th>__DESCRIPTION__</th></tr>
                 """
                 .replace("__ASSESSMENT__", escape(language.text("Оценивание", "Бағалау", "Assessment")))
@@ -527,7 +539,11 @@ public class SyllabusPdfExportService {
 
     private String renderPointsScheme(JsonNode content, ExportLanguage language) {
         var pointsLabel = language.text("Баллы", "Балл", "Points");
-        var html = new StringBuilder("<table class=\"nested\"><tr><th>")
+        var html = new StringBuilder("""
+                <table class="nested">
+                    <colgroup><col style="width: 23%" /><col style="width: 43%" /><col style="width: 12%" /><col style="width: 22%" /></colgroup>
+                    <tr><th>
+                """)
                 .append(language.text("Период", "Кезең", "Period")).append("</th><th>")
                 .append(language.text("Задание", "Тапсырма", "Assignment")).append("</th><th>")
                 .append(pointsLabel).append("</th><th>")
@@ -586,6 +602,7 @@ public class SyllabusPdfExportService {
 
         var html = new StringBuilder("""
                 <table class="nested">
+                    <colgroup><col style="width: 7%" /><col style="width: 39%" /><col style="width: 24%" /><col style="width: 10%" /><col style="width: 20%" /></colgroup>
                     <tr>
                         <th>#</th>
                         <th>__TITLE__</th>
@@ -818,8 +835,12 @@ public class SyllabusPdfExportService {
                 text(content, "directorName", ""),
                 text(content, "approvedBy", "")
         );
-        var username = normalized(syllabus.directorUsername());
-        return username == null ? nameFromContent : directoryService.getStaffSignatureName(username, nameFromContent);
+        var signature = directoryService.getStaffSignatureName(syllabus.directorUsername(), nameFromContent);
+        if (signature != null || !"Draft".equalsIgnoreCase(syllabus.status()) || syllabus.sectionPolicy() == null) {
+            return signature;
+        }
+        // For a draft, the school's current verified dean can fill a missing approval label.
+        return directoryService.getSchoolDeanSignatureName(syllabus.sectionPolicy().schoolId());
     }
 
     private String approvalRole(String directorName, ExportLanguage language) {

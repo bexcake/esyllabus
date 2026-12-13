@@ -225,21 +225,51 @@ public class DirectoryService {
     }
 
     public String getStaffSignatureName(String username, String recordedName) {
-        var profile = staffProfileRepository.findByUsername(username)
-                .or(() -> staffProfileRepository.findByEmailIgnoreCase(username)).orElse(null);
-        if (profile == null) {
-            return defaulted(recordedName, username);
+        var assignedAccount = normalized(username);
+        var recorded = normalized(recordedName);
+        var recordedAccount = recorded != null && (isStaffAccount(recorded) || recorded.equalsIgnoreCase(assignedAccount));
+        var profile = signatureProfile(recordedAccount ? recorded : assignedAccount).orElse(null);
+        // A recorded human name can identify a historical signatory outside the current directory.
+        if (recorded != null && !recordedAccount
+                && (profile == null || !recorded.equalsIgnoreCase(normalized(profile.getFullName())))) {
+            return recorded;
         }
-        var displayName = defaulted(recordedName, profile.getFullName());
-        // A saved approval name may refer to a historical signatory. Keep it if it cannot be matched.
-        if (profile.getDuRawJson() == null || !Objects.equals(normalized(displayName), normalized(profile.getFullName()))) {
+        return profile == null ? null : formatStaffSignature(profile);
+    }
+
+    public String getSchoolDeanSignatureName(String schoolId) {
+        if (normalized(schoolId) == null) return null;
+        return schoolRepository.findById(schoolId)
+                .filter(SchoolEntity::isActive)
+                .flatMap(school -> Optional.ofNullable(school.getDuHeadEmployeeId()).flatMap(staffProfileRepository::findByDuEmployeeId)
+                        .or(() -> Optional.ofNullable(school.getDuHeadUserId()).flatMap(staffProfileRepository::findByDuUserId))
+                        .or(() -> signatureProfile(school.getDirectorUsername())))
+                .filter(StaffProfileEntity::isActive)
+                .map(this::formatStaffSignature)
+                .orElse(null);
+    }
+
+    private Optional<StaffProfileEntity> signatureProfile(String account) {
+        return account == null ? Optional.empty() : staffProfileRepository.findByUsername(account)
+                .or(() -> staffProfileRepository.findByEmailIgnoreCase(account));
+    }
+
+    private boolean isStaffAccount(String value) {
+        return value.contains("@") || value.startsWith("du-employee-") || value.startsWith("du-school-");
+    }
+
+    private String formatStaffSignature(StaffProfileEntity profile) {
+        var fullName = normalized(profile.getFullName());
+        var displayName = fullName != null && !isStaffAccount(fullName) && !fullName.equalsIgnoreCase(profile.getUsername())
+                ? fullName : null;
+        if (profile.getDuRawJson() == null) {
             return displayName;
         }
         try {
             var person = objectMapper.readTree(profile.getDuRawJson());
             var surname = normalized(person.path("lastName").asText(null));
             var firstInitial = initial(person.path("firstName").asText(null));
-            if (surname == null || firstInitial == null) {
+            if (surname == null || isStaffAccount(surname) || firstInitial == null) {
                 return displayName;
             }
             var middleInitial = initial(person.path("patronymic").asText(null));

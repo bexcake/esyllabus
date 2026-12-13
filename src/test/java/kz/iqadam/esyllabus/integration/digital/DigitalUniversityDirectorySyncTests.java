@@ -141,6 +141,9 @@ class DigitalUniversityDirectorySyncTests {
         cacheService.refreshReferenceData("du-token", Instant.now());
 
         assertThat(directoryService.getStaffSignatureName("dean@example.test", null)).isEqualTo("Садыкова А. М.");
+        assertThat(directoryService.getStaffSignatureName("dean@example.test", "DEAN@example.test")).isEqualTo("Садыкова А. М.");
+        assertThat(directoryService.getStaffSignatureName(null, "dean@example.test")).isEqualTo("Садыкова А. М.");
+        assertThat(directoryService.getStaffSignatureName("former-dean@example.test", null)).isNull();
         assertThat(directoryService.getStaffSignatureName("dean@example.test", "Предыдущий подписант"))
                 .isEqualTo("Предыдущий подписант");
     }

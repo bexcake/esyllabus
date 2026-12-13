@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.LinkedHashSet;
@@ -14,6 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import kz.iqadam.esyllabus.syllabus.persistence.SyllabusRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -52,6 +55,9 @@ class ApplicationWorkflowIntegrationTests {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private SyllabusRepository syllabusRepository;
 
     @Autowired
     private WebApplicationContext webApplicationContext;
@@ -739,6 +745,42 @@ class ApplicationWorkflowIntegrationTests {
                     .contains("Course Schedule")
                     .contains("For approval")
                     .contains("Dean of School: Utegenova D.");
+        }
+    }
+
+    @Test
+    void exportsDraftWithRetiredDeanAccountAndLongScheduleCells() throws Exception {
+        var author = duUser("teacher", "Aigerim Sadykova", "teacher");
+        var created = readJson(post("/api/syllabi").with(author).contentType(MediaType.APPLICATION_JSON).content("{}"));
+        var id = created.path("id").asText();
+        var content = (ObjectNode) created.path("content");
+        content.withArray("weeklyPlan").addObject().put("week", "1").put("topic", "Введение");
+        content.withArray("detailedPlan").addObject().put("week", "1").put("lectureTopics", "Разбор примера")
+                .put("practiceTopics", "Практическое задание")
+                .put("iass", "Междисциплинарноориентированнаясамостоятельнаяработа")
+                .put("assessment", "Контрольное задание по результатам недели");
+        readJson(put("/api/syllabi/{id}", id).with(author).contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(content)));
+
+        var draft = syllabusRepository.findById(id).orElseThrow();
+        draft.setDirectorUsername("former-dean@example.test");
+        syllabusRepository.save(draft);
+
+        for (var language : List.of("ru", "kk", "en")) {
+            var pdf = mockMvc.perform(get("/api/syllabi/{id}/export-pdf", id).param("language", language).with(author))
+                    .andExpect(status().isOk()).andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                    .andReturn().getResponse().getContentAsByteArray();
+            try (var document = PDDocument.load(pdf)) {
+                var pdfText = new PDFTextStripper().getText(document).replaceAll("\\s+", " ");
+                assertThat(pdfText).contains("Utegenova D.", "Контрольное задание").doesNotContain("former-dean@example.test");
+                assertThat(pdfText.replace(" ", "")).contains("Междисциплинарноориентированнаясамостоятельнаяработа");
+                assertThat(document.getNumberOfPages()).isGreaterThan(1);
+            }
+            var output = System.getProperty("syllabus.pdf.qa.dir");
+            if (output != null) {
+                Files.createDirectories(Path.of(output));
+                Files.write(Path.of(output, "dean-schedule-" + language + ".pdf"), pdf);
+            }
         }
     }
 

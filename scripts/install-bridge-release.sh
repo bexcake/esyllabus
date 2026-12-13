@@ -22,6 +22,9 @@ project="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project
 [[ "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' esyllabus-postgres)" == "$project" ]]
 [[ "$(docker inspect -f '{{.State.Running}}' esyllabus-postgres)" == true ]]
 postgres_id="$(docker inspect -f '{{.Id}}' esyllabus-postgres)"
+if [[ -v DU_JWT_SECRET ]]; then
+  previous_du_jwt_secret="$(docker exec esyllabus-app sh -c 'printf "%s" "${DU_JWT_SECRET:-}"')"
+fi
 old_image="$(docker inspect -f '{{.Image}}' esyllabus-app)"
 old_image_name="$(docker inspect -f '{{.Config.Image}}' esyllabus-app)"
 [[ "$old_image_name" != *@* && "$old_image_name" != sha256:* ]] || {
@@ -52,6 +55,9 @@ cleanup() {
     echo 'Update failed: restoring the previous source and application image; database is retained.' >&2
     if tar -xzf "$backup_dir/source.tar.gz" -C "$app_dir" \
       && docker image tag "$old_image" "$old_image_name"; then
+      if [[ -v previous_du_jwt_secret ]]; then
+        export DU_JWT_SECRET="$previous_du_jwt_secret"
+      fi
       "${compose[@]}" up -d --no-deps --no-build app || result=1
     else
       echo "Automatic application rollback failed. Backup: $backup_dir" >&2

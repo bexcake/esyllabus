@@ -17,4 +17,4 @@ deploy_prod:
     name: production
     url: https://syllabus.astanait.edu.kz
   script:
-    - bash scripts/deploy-production.sh "$APP_DIR"
+    - python3 scripts/deploy-production-from-env.py "$APP_DIR"

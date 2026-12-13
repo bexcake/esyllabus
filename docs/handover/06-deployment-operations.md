@@ -45,7 +45,9 @@ curl http://<host>:<APP_PORT>/api/public/health
 
 ## 4. CI/CD variables
 
-Минимальный набор:
+Штатный production pipeline читает `DU_JWT_SECRET` из `ENV_PROD` в формате dotenv (`DU_JWT_SECRET=…`). GitLab поддерживает `ENV_PROD` как текстовую переменную или переменную типа File. Compose получает только ключ подписи из этой переменной. Остальные рабочие настройки берутся из серверного `.env`. После смены ключа в Bridge обновить `ENV_PROD` и запустить новый pipeline для `main`.
+
+Параметры окружения приложения:
 
 | Variable | Required | Пример | Комментарий |
 | --- | --- | --- | --- |
@@ -58,7 +60,7 @@ curl http://<host>:<APP_PORT>/api/public/health
 | `DU_CONNECT_TIMEOUT` | Optional | `5s` | Timeout соединения с DU. |
 | `DU_READ_TIMEOUT` | Optional | `90s` | Timeout чтения полного DU snapshot. |
 | `DU_JWT_ENABLED` | Yes | `true` | Включить DU JWT validation. |
-| `DU_JWT_SECRET` | Yes | `***` | Передавать секретно. |
+| `DU_JWT_SECRET` | Yes | `***` | В CI указывается внутри `ENV_PROD`, при ручном запуске — в серверном `.env`. |
 | `DU_CACHE_ENABLED` | Recommended | `true` | Включить sync справочников. |
 | `DU_CACHE_REFRESH_INTERVAL` | Optional | `7d` | Интервал обновления справочников. |
 | `DU_CACHE_REFRESH_CRON` | Optional | `0 0 * * * *` | Проверка срока ежечасно; обращение к Bridge только при устаревшем кэше. |

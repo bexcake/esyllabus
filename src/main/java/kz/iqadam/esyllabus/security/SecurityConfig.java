@@ -37,6 +37,7 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/api/me",
                                 "/api/auth/me",
+                                "/api/auth/session",
                                 "/api/directory/sync-status",
                                 "/api/auth/access-denied"
                         ).authenticated()

@@ -65,6 +65,17 @@ public class StaffProfileEntity {
     @Column
     private Boolean duEmploymentActive;
 
+    @Column
+    private Boolean duTeachingLoad;
+
+    public boolean hasDuTeachingLoad() {
+        return Boolean.TRUE.equals(duTeachingLoad);
+    }
+
+    public void setDuTeachingLoad(boolean duTeachingLoad) {
+        this.duTeachingLoad = duTeachingLoad;
+    }
+
     public String getId() {
         return id;
     }

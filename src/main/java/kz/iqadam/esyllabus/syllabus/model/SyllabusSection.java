@@ -13,7 +13,7 @@ public record SyllabusSection(String key, String title, List<String> fields) {
             new SyllabusSection("goals", "Course goals", List.of("goals")),
             new SyllabusSection("learning-outcomes", "Learning outcomes", List.of("learningOutcomes")),
             new SyllabusSection("teaching-methods", "Teaching methods", List.of("teachingMethods")),
-            new SyllabusSection("grading-schema", "Grading schema", List.of("gradingSchema")),
+            new SyllabusSection("grading-schema", "Grading schema", List.of("gradingSchema", "gradingFormula", "assessmentFormula", "finalAssessmentForm", "examRequirements")),
             new SyllabusSection("academic-integrity", "Academic integrity", List.of("academicIntegrity")),
             new SyllabusSection("course-policies", "Course policies", List.of("coursePolicies")),
             new SyllabusSection("inclusion-statements", "Inclusion statements", List.of("inclusionStatements")),

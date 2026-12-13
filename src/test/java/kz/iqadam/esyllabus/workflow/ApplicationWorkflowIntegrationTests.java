@@ -236,6 +236,7 @@ class ApplicationWorkflowIntegrationTests {
         var expectedOperations = Map.ofEntries(
                 Map.entry("/api/me", List.of("get")),
                 Map.entry("/api/auth/me", List.of("get")),
+                Map.entry("/api/auth/session", List.of("post", "delete")),
                 Map.entry("/api/courses", List.of("get")),
                 Map.entry("/api/my-syllabi", List.of("get")),
                 Map.entry("/api/syllabi/review-queue", List.of("get")),

@@ -102,10 +102,10 @@ public class SyllabusMetricsCalculator {
         addCheck(
                 coreCompletion,
                 missingSections,
-                gradingIsComplete(content.path("gradingSchema")),
+                GradingScheme.isComplete(content),
                 "grading-schema",
                 "Grading schema",
-                "Add grading items with a name and positive weight; all weights must total 100%."
+                "Add named assessments with positive points and select valid components and weights in the final grade formula."
         );
         addCheck(
                 coreCompletion,
@@ -270,20 +270,6 @@ public class SyllabusMetricsCalculator {
             }
         }
         return false;
-    }
-
-    private boolean gradingIsComplete(JsonNode gradingSchema) {
-        if (!arrayHasAny(gradingSchema)) {
-            return false;
-        }
-        var totalWeight = 0;
-        for (var item : gradingSchema) {
-            if (item.path("name").asText("").trim().isBlank() || item.path("weight").asInt(0) <= 0) {
-                return false;
-            }
-            totalWeight += item.path("weight").asInt(0);
-        }
-        return totalWeight == 100;
     }
 
     private boolean instructorsComplete(JsonNode instructors) {

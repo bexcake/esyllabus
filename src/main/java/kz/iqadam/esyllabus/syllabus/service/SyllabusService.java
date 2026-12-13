@@ -290,6 +290,9 @@ public class SyllabusService {
         if (normalized(syllabus.getDirectorUsername()) == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "School director must be selected before sending syllabus to review");
         }
+        if (reviewerUsernames(syllabus).stream().anyMatch(syllabus.getDirectorUsername()::equalsIgnoreCase)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The final approver and colleague reviewers must be different people");
+        }
         syllabus.setApprovedReviewerUsernamesCsv("");
         syllabus.setReviewComment(null);
         sectionPolicyService.snapshot(syllabus, policy);

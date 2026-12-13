@@ -19,6 +19,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -45,6 +47,29 @@ class DigitalUniversityJwtAuthenticationTests {
         mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
                 .apply(SecurityMockMvcConfigurers.springSecurity())
                 .build();
+    }
+
+    @Test
+    void exchangesVerifiedBridgeTokenForRevocableEsyllabusSession() throws Exception {
+        var bridgeToken = token(Map.of(
+                "sub", 1001,
+                "email", "teacher@astanait.edu.kz",
+                "roles", List.of("lecturer"),
+                "exp", Instant.now().plusSeconds(300).getEpochSecond()
+        ));
+        var response = mockMvc.perform(post("/api/auth/session").header(HttpHeaders.AUTHORIZATION, "Bearer " + bridgeToken))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
+                .andReturn().getResponse();
+        var session = "Bearer " + objectMapper.readTree(response.getContentAsString()).path("token").asText();
+        mockMvc.perform(get("/api/me").header(HttpHeaders.AUTHORIZATION, session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.roles[0]").value("TEACHER"));
+        mockMvc.perform(post("/api/auth/session").header(HttpHeaders.AUTHORIZATION, session))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(delete("/api/auth/session").header(HttpHeaders.AUTHORIZATION, session))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/me").header(HttpHeaders.AUTHORIZATION, session))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

@@ -49,10 +49,10 @@ class SyllabusMetricsCalculatorTests {
     }
 
     @Test
-    void incompleteInstructorAndInvalidGradingTotalAreReported() {
+    void incompleteInstructorAndInvalidGradingPointsAreReported() {
         var content = completeSyllabus();
         content.withArray("instructors").add(objectMapper.createObjectNode());
-        ((ObjectNode) content.withArray("gradingSchema").get(0)).put("weight", 90);
+        ((ObjectNode) content.withArray("gradingSchema").get(0)).put("weight", 0);
 
         var metrics = calculator.calculate(content);
 
@@ -60,6 +60,32 @@ class SyllabusMetricsCalculatorTests {
         assertThat(metrics.missingSections())
                 .extracting(SyllabusMetrics.MissingSection::key)
                 .containsExactlyInAnyOrder("instructors", "grading-schema");
+    }
+
+    @Test
+    void acceptsIndependentStagePointsAndNormalizesRelativeFinalWeights() {
+        var content = completeSyllabus();
+        var schema = content.withArray("gradingSchema").removeAll();
+        schema.addObject().put("id", "assignment-1").put("name", "Assignment 1")
+                .put("attestationStage", "First attestation").put("maxPoints", 80);
+        schema.addObject().put("id", "midterm").put("name", "Midterm")
+                .put("attestationStage", "First attestation").put("maxPoints", 20);
+        schema.addObject().put("id", "endterm").put("name", "Endterm")
+                .put("attestationStage", "Second attestation").put("maxPoints", 65.5);
+        schema.addObject().put("id", "exam").put("name", "Final exam")
+                .put("attestationStage", "Final assessment").put("maxPoints", 100);
+        var formula = content.withArray("gradingFormula");
+        formula.addObject().put("source", "stage").put("key", "First attestation").put("weight", 3);
+        formula.addObject().put("source", "stage").put("key", "Second attestation").put("weight", 3);
+        formula.addObject().put("source", "item").put("key", "exam").put("weight", 4);
+
+        assertThat(calculator.calculate(content).readyForReview()).isTrue();
+        var terms = GradingScheme.terms(content);
+        assertThat(terms).extracting(term -> GradingScheme.decimal(term.maxPoints())).containsExactly("100", "65.5", "100");
+        assertThat(terms).extracting(term -> GradingScheme.decimal(term.weight())).containsExactly("0.3", "0.3", "0.4");
+
+        schema.remove(3);
+        assertThat(calculator.calculate(content).readyForReview()).isFalse();
     }
 
     private ObjectNode completeSyllabus() {

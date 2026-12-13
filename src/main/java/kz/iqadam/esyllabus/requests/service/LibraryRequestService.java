@@ -351,7 +351,7 @@ public class LibraryRequestService {
 
     private StaffProfileEntity getTeachingRequesterProfile(String username) {
         var staff = directoryService.getRequiredStaffProfile(username);
-        if (!staff.getRole().isTeachingStaff()) {
+        if (!directoryService.isTeachingStaff(staff)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only teaching staff can create library requests");
         }
         return staff;

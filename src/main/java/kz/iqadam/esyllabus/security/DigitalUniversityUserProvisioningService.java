@@ -99,7 +99,7 @@ public class DigitalUniversityUserProvisioningService {
                     && staffAssignmentRepository.existsByStaffProfileIdAndEmploymentActiveTrueAndDeletedAtIsNull(profile.getId());
             if (profile.isActive() || courseCatalogReadOnly) {
                 var raw = profile.getDuRawJson() == null ? objectMapper.createObjectNode() : readRawJson(profile.getDuRawJson());
-                return toAuthenticatedUser(profile, raw, courseCatalogReadOnly);
+                return toAuthenticatedUser(profile, claims, raw, courseCatalogReadOnly);
             }
         }
 
@@ -108,7 +108,8 @@ public class DigitalUniversityUserProvisioningService {
 
     private Optional<StaffProfileEntity> findExistingProfile(DigitalUniversityJwtClaims claims) {
         return staffProfileRepository.findByDuUserId(claims.userId())
-                .or(() -> staffProfileRepository.findByEmailIgnoreCase(claims.principal()));
+                .or(() -> staffProfileRepository.findByEmailIgnoreCase(claims.principal())
+                        .filter(profile -> profile.getDuUserId() == null));
     }
 
     private AuthenticatedUser fallbackAuthenticatedUser(DigitalUniversityJwtClaims claims) {
@@ -208,20 +209,33 @@ public class DigitalUniversityUserProvisioningService {
         entity.setDuCacheExpiresAt(cacheExpiresAt);
         entity.setDuDeletedAt(null);
         entity.setDuEmploymentActive(isEligibleForEsyllabus(role, assignments));
+        entity.setDuTeachingLoad(teachingEmployeeIds.contains(employeeId));
         var saved = staffProfileRepository.save(entity);
         synchronizeAssignments(saved, assignments, syncedAt);
         return saved;
     }
 
-    private AuthenticatedUser toAuthenticatedUser(StaffProfileEntity profile, JsonNode employee, boolean courseCatalogReadOnly) {
+    private AuthenticatedUser toAuthenticatedUser(
+            StaffProfileEntity profile, DigitalUniversityJwtClaims claims, JsonNode employee, boolean courseCatalogReadOnly
+    ) {
         var schoolId = normalized(profile.getSchoolId());
         var schoolName = schoolId == null
                 ? null
                 : schoolRepository.findById(schoolId).map(SchoolEntity::getName).orElse(schoolId);
+        var assignments = getSchoolAssignmentResponses(profile.getId());
+        var roles = Set.of(appRole(profile.getRole()));
+        if (profile.getRole() == StaffRole.SCHOOL_DIRECTOR && profile.getDuEmployeeId() != null
+                && claims.userId() != null && claims.userId().equals(profile.getDuUserId())
+                && !assignments.isEmpty()
+                && (profile.hasDuTeachingLoad() || assignments.stream()
+                    .map(StaffAssignmentResponse::positionTitle)
+                    .anyMatch(DigitalUniversityUserProvisioningService::isTeachingPosition))) {
+            roles = Set.of("DIRECTOR", "TEACHER");
+        }
         return new AuthenticatedUser(
                 profile.getEmail(),
                 profile.getFullName(),
-                Set.of(appRole(profile.getRole())),
+                roles,
                 profile.getDuEmployeeId(),
                 profile.getDuUserId(),
                 profile.getUsername(),
@@ -232,7 +246,7 @@ public class DigitalUniversityUserProvisioningService {
                         .orElseGet(() -> namedRef(employee.path("status"))),
                 profile.getDuSyncedAt(),
                 employee,
-                getSchoolAssignmentResponses(profile.getId()),
+                assignments,
                 courseCatalogReadOnly
         );
     }
@@ -848,7 +862,11 @@ public class DigitalUniversityUserProvisioningService {
         )).toLowerCase(Locale.ROOT);
     }
 
-    private boolean containsAny(String value, Set<String> markers) {
+    public static boolean isTeachingPosition(String position) {
+        return position != null && containsAny(position.toLowerCase(Locale.ROOT), TEACHER_MARKERS);
+    }
+
+    private static boolean containsAny(String value, Set<String> markers) {
         return markers.stream().anyMatch(value::contains);
     }
 

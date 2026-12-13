@@ -25,19 +25,22 @@ public class DigitalUniversityBearerAuthenticationFilter extends OncePerRequestF
     private final DigitalUniversityUserTokenRegistry userTokenRegistry;
     private final DigitalUniversityDirectoryCacheService directoryCacheService;
     private final SecurityErrorResponseWriter securityErrorResponseWriter;
+    private final EsyllabusSessionService sessions;
 
     public DigitalUniversityBearerAuthenticationFilter(
             DigitalUniversityJwtService jwtService,
             DigitalUniversityUserProvisioningService userProvisioningService,
             DigitalUniversityUserTokenRegistry userTokenRegistry,
             DigitalUniversityDirectoryCacheService directoryCacheService,
-            SecurityErrorResponseWriter securityErrorResponseWriter
+            SecurityErrorResponseWriter securityErrorResponseWriter,
+            EsyllabusSessionService sessions
     ) {
         this.jwtService = jwtService;
         this.userProvisioningService = userProvisioningService;
         this.userTokenRegistry = userTokenRegistry;
         this.directoryCacheService = directoryCacheService;
         this.securityErrorResponseWriter = securityErrorResponseWriter;
+        this.sessions = sessions;
     }
 
     @Override
@@ -53,10 +56,20 @@ public class DigitalUniversityBearerAuthenticationFilter extends OncePerRequestF
         }
 
         try {
-            var claims = jwtService.verify(token);
-            userTokenRegistry.remember(token, claims);
-            directoryCacheService.requestRefreshWhenTokenAvailable("user-token");
-            var user = userProvisioningService.provision(claims, token);
+            DigitalUniversityJwtClaims claims;
+            String bridgeBearer;
+            if (token.startsWith(EsyllabusSessionService.PREFIX)) {
+                var session = sessions.authenticate(token);
+                claims = session.identity();
+                bridgeBearer = session.bridgeBearer();
+            } else {
+                claims = jwtService.verify(token);
+                bridgeBearer = token;
+                request.setAttribute(EsyllabusSessionService.BRIDGE_CLAIMS, claims);
+                userTokenRegistry.remember(token, claims);
+                directoryCacheService.requestRefreshWhenTokenAvailable("user-token");
+            }
+            var user = userProvisioningService.provision(claims, bridgeBearer);
             var authorities = user.roles().stream()
                     .map(RoleNormalizer::toAuthority)
                     .map(SimpleGrantedAuthority::new)
@@ -64,7 +77,7 @@ public class DigitalUniversityBearerAuthenticationFilter extends OncePerRequestF
             if (user.courseCatalogReadOnly()) {
                 authorities.add(new SimpleGrantedAuthority(SecurityConfig.COURSE_CATALOG_READ));
             }
-            var authentication = new UsernamePasswordAuthenticationToken(user.email(), token, authorities);
+            var authentication = new UsernamePasswordAuthenticationToken(user.email(), bridgeBearer, authorities);
             authentication.setDetails(user);
             SecurityContextHolder.getContext().setAuthentication(authentication);
             request.setAttribute(HttpRequestLoggingFilter.AUTHENTICATED_USER_ATTRIBUTE, user.email());

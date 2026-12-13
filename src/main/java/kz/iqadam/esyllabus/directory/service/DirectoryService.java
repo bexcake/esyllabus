@@ -29,6 +29,7 @@ import kz.iqadam.esyllabus.directory.persistence.StaffProfileEntity;
 import kz.iqadam.esyllabus.directory.persistence.StaffProfileRepository;
 import kz.iqadam.esyllabus.integration.digital.persistence.DigitalUniversityProgramEntity;
 import kz.iqadam.esyllabus.integration.digital.persistence.DigitalUniversityProgramRepository;
+import kz.iqadam.esyllabus.security.DigitalUniversityUserProvisioningService;
 import kz.iqadam.esyllabus.syllabus.persistence.CourseEntity;
 import kz.iqadam.esyllabus.syllabus.persistence.CourseRepository;
 import kz.iqadam.esyllabus.syllabus.persistence.SyllabusRepository;
@@ -289,22 +290,26 @@ public class DirectoryService {
         var resolvedSyllabusId = normalized(syllabusId);
         var resolvedSchoolId = normalized(schoolId);
         String excludedUsername = null;
+        String finalApprover = null;
 
         if (resolvedSyllabusId != null) {
             var syllabus = syllabusRepository.findById(resolvedSyllabusId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Syllabus not found"));
             excludedUsername = syllabus.getOwnerEmail();
+            finalApprover = syllabus.getDirectorUsername();
             resolvedSchoolId = getRequiredStaffProfile(syllabus.getOwnerEmail()).getSchoolId();
         }
 
         final String effectiveSchoolId = resolvedSchoolId;
         final String effectiveExcludedUsername = excludedUsername;
+        final String effectiveFinalApprover = finalApprover;
         var schoolNames = getSchoolNames();
         var assignmentsByProfile = getActiveSchoolAssignmentsByProfileId();
         return staffProfileRepository.findAll().stream()
                 .filter(StaffProfileEntity::isActive)
-                .filter(item -> item.getRole().isTeachingStaff())
+                .filter(item -> isTeachingStaff(item, assignmentsByProfile.getOrDefault(item.getId(), List.of())))
                 .filter(item -> effectiveExcludedUsername == null || !item.getUsername().equalsIgnoreCase(effectiveExcludedUsername))
+                .filter(item -> effectiveFinalApprover == null || !item.getUsername().equalsIgnoreCase(effectiveFinalApprover))
                 .sorted(staffPriorityComparator(effectiveSchoolId, assignmentsByProfile))
                 .map(item -> toStaffPickerOption(
                         item,
@@ -349,7 +354,7 @@ public class DirectoryService {
                 .filter(StaffProfileEntity::isActive)
                 .filter(item -> normalizedSchoolId == null
                         || hasSchool(item, normalizedSchoolId, assignmentsByProfile))
-                .filter(item -> item.getRole().isTeachingStaff())
+                .filter(item -> isTeachingStaff(item, assignmentsByProfile.getOrDefault(item.getId(), List.of())))
                 .sorted(Comparator.comparing(StaffProfileEntity::getFullName))
                 .map(item -> toStaffPickerOption(
                         item,
@@ -358,6 +363,20 @@ public class DirectoryService {
                         normalizedSchoolId
                 ))
                 .toList();
+    }
+
+    public boolean isTeachingStaff(StaffProfileEntity profile) {
+        return isTeachingStaff(profile, staffAssignmentRepository.findByStaffProfileIdOrderBySchoolIdAscPositionTitleAsc(profile.getId())
+                .stream().filter(StaffAssignmentEntity::isActiveSchoolAssignment).toList());
+    }
+
+    private boolean isTeachingStaff(StaffProfileEntity profile, List<StaffAssignmentEntity> assignments) {
+        return profile.getRole().isTeachingStaff()
+                || (profile.getRole() == StaffRole.SCHOOL_DIRECTOR && profile.getDuUserId() != null
+                    && profile.getDuEmployeeId() != null && !assignments.isEmpty()
+                    && (profile.hasDuTeachingLoad() || assignments.stream()
+                        .map(StaffAssignmentEntity::getPositionTitle)
+                        .anyMatch(DigitalUniversityUserProvisioningService::isTeachingPosition)));
     }
 
     public StaffProfileEntity getRequiredStaffProfile(String username) {

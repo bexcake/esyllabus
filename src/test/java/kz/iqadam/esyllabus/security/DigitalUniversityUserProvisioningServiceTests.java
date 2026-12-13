@@ -85,6 +85,22 @@ class DigitalUniversityUserProvisioningServiceTests {
                 .satisfies(assignment -> assertThat(assignment.schoolId()).isEqualTo("7"));
     }
 
+    @Test
+    void preservesBothRolesRegardlessOfMyduSelectionForVerifiedTeachingDean() {
+        provisioningService.upsertSchool(bridgeClient.schools().path("items").get(0));
+        var now = Instant.now();
+        provisioningService.upsertEmployee(bridgeClient.employee(1001, 5001), "sync-token", now.plusSeconds(3600), now, Set.of(1001L));
+
+        for (var role : Set.of("TUTOR", "EMPLOYEE")) {
+            var claims = new DigitalUniversityJwtClaims("director@astanait.edu.kz", "Director", 5001L,
+                    now.plusSeconds(300), Set.of(role), Map.of());
+            assertThat(provisioningService.provision(claims, "du-token").roles()).containsExactlyInAnyOrder("DIRECTOR", "TEACHER");
+        }
+        var otherUser = new DigitalUniversityJwtClaims("director@astanait.edu.kz", "Director", 9999L,
+                now.plusSeconds(300), Set.of("TUTOR"), Map.of());
+        assertThat(provisioningService.provision(otherUser, "du-token").roles()).containsExactly("EMPLOYEE");
+    }
+
     @TestConfiguration
     static class TestConfig {
 

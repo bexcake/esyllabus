@@ -295,7 +295,7 @@ public class SyllabusPdfExportService {
             appendNumberedRow(html, "4.", language.text("Методы и формы обучения", "Оқыту әдістері мен нысандары", "Methods / forms of teaching"), renderList(localizedNode(content, language, "teachingMethods"), defaultTeachingMethods(language), language));
         }
         if (sectionEnabled(policy, "grading-schema")) {
-            appendNumberedRow(html, "5.", language.text("Задания и система оценивания", "Тапсырмалар және бағалау жүйесі", "Coursework and Grading Scheme"), renderGradingSchema(content.path("gradingSchema"), language));
+            appendNumberedRow(html, "5.", language.text("Задания и система оценивания", "Тапсырмалар және бағалау жүйесі", "Coursework and Grading Scheme"), renderGradingSchema(content, language));
         }
         if (sectionEnabled(policy, "academic-integrity")) {
             appendNumberedRow(html, "6.", language.text("Академическая честность", "Академиялық адалдық", "Academic Integrity"), renderText(firstNonBlank(
@@ -479,7 +479,8 @@ public class SyllabusPdfExportService {
         );
     }
 
-    private String renderGradingSchema(JsonNode gradingSchema, ExportLanguage language) {
+    private String renderGradingSchema(JsonNode content, ExportLanguage language) {
+        var gradingSchema = content.path("gradingSchema");
         if (!gradingSchema.isArray() || gradingSchema.isEmpty()) {
             return renderText(language.text(
                     "Правила оценивания и задания опубликованы в Moodle.",
@@ -499,6 +500,8 @@ public class SyllabusPdfExportService {
             return renderList(gradingSchema, language.notProvided(), language);
         }
 
+        if (GradingScheme.usesPoints(content)) return renderPointsScheme(content, language);
+
         var html = new StringBuilder("""
                 <table class="nested">
                     <tr><th>#</th><th>__ASSESSMENT__</th><th>__WEIGHT__</th><th>__DESCRIPTION__</th></tr>
@@ -517,7 +520,59 @@ public class SyllabusPdfExportService {
                     .append("</td></tr>");
         }
         html.append("</table>");
+        var manualFormula = localizedText(content, language, "assessmentFormula", "");
+        if (!manualFormula.isBlank()) html.append(renderText(manualFormula, language));
         return html.toString();
+    }
+
+    private String renderPointsScheme(JsonNode content, ExportLanguage language) {
+        var pointsLabel = language.text("Баллы", "Балл", "Points");
+        var html = new StringBuilder("<table class=\"nested\"><tr><th>")
+                .append(language.text("Период", "Кезең", "Period")).append("</th><th>")
+                .append(language.text("Задание", "Тапсырма", "Assignment")).append("</th><th>")
+                .append(pointsLabel).append("</th><th>")
+                .append(language.text("Форма оценивания", "Бағалау формасы", "Form of assessment")).append("</th></tr>");
+        var items = content.path("gradingSchema");
+        for (var item : items) {
+            var assignment = firstNonBlank(field(item, "name"), field(item, "title"), language.notProvided());
+            var week = field(item, "dueWeek");
+            var description = field(item, "description");
+            html.append("<tr><td>").append(escape(gradingStage(field(item, "attestationStage"), language)))
+                    .append("</td><td>").append(escape(assignment));
+            if (!week.isBlank()) html.append(" (").append(escape(week)).append(")");
+            if (!description.isBlank()) html.append("<br />").append(escape(description));
+            html.append("</td><td class=\"center\">").append(GradingScheme.decimal(GradingScheme.points(item)))
+                    .append("</td><td>").append(escape(field(item, "assessmentType"))).append("</td></tr>");
+        }
+        for (var total : GradingScheme.stageTotals(items).entrySet()) {
+            html.append("<tr><td colspan=\"2\"><strong>").append(escape(gradingStage(total.getKey(), language))).append(" · ")
+                    .append(language.text("Итого", "Барлығы", "Total")).append("</strong></td><td class=\"center\">")
+                    .append(GradingScheme.decimal(total.getValue())).append("</td><td></td></tr>");
+        }
+        html.append("</table>");
+        var terms = GradingScheme.terms(content);
+        if (!terms.isEmpty()) {
+            var formula = terms.stream().map(term -> GradingScheme.decimal(term.weight()) + " × ("
+                    + (term.source().equals("stage") ? gradingStage(term.label(), language) : term.label())
+                    + " / " + GradingScheme.decimal(term.maxPoints()) + ")")
+                    .collect(java.util.stream.Collectors.joining(" + "));
+            html.append(renderText(language.text("Итоговая оценка (%)", "Қорытынды баға (%)", "Final grade (%)")
+                    + " = 100 × (" + formula + ")", language));
+        } else {
+            var manualFormula = localizedText(content, language, "assessmentFormula", "");
+            if (!manualFormula.isBlank()) html.append(renderText(manualFormula, language));
+        }
+        return html.toString();
+    }
+
+    private String gradingStage(String stage, ExportLanguage language) {
+        return switch (stage) {
+            case "Continuous assessment" -> language.text("Текущий контроль", "Ағымдық бақылау", stage);
+            case "First attestation" -> language.text("Первая аттестация", "Бірінші аттестаттау", stage);
+            case "Second attestation" -> language.text("Вторая аттестация", "Екінші аттестаттау", stage);
+            case "Final assessment" -> language.text("Итоговая аттестация", "Қорытынды аттестаттау", stage);
+            default -> stage;
+        };
     }
 
     private String renderResources(JsonNode resources, ExportLanguage language) {
